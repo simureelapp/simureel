@@ -39,6 +39,7 @@ const BYPASS_GAIN = 0.94;
 export class AudioEngine {
   private ctx: AudioContext | null = null;
   private masterGain: GainNode | null = null;
+  private synthBusGain: GainNode | null = null;
   private dryGain: GainNode | null = null;
   private reverbSend: GainNode | null = null;
   private compressor: DynamicsCompressorNode | null = null;
@@ -49,6 +50,7 @@ export class AudioEngine {
   // Custom Music Reactive Pipeline
   private musicFilter: BiquadFilterNode | null = null;
   private musicGain: GainNode | null = null;
+  private musicFadeGain: GainNode | null = null;
   private musicBuffer: AudioBuffer | null = null;
   private musicSource: AudioBufferSourceNode | null = null;
   private musicTrackInfo: LoadedMusicTrack | null = null;
@@ -69,6 +71,9 @@ export class AudioEngine {
   private filterTriggerMode: FilterTriggerMode = 'shatter';
   private keepMusicSfx = false;
   private noteStep = 0;
+  private clarityHoldUntil = 0;
+  private lastShatterSoundTime = 0;
+  private shatterArpStep = 0;
 
   public setConfig(cfg: AudioEngineConfig): void {
     const prevMode = this.audioMode;
@@ -87,6 +92,7 @@ export class AudioEngine {
     this.keepMusicSfx = cfg.keepMusicSfx;
 
     this.applyMasterGain();
+    this.applySynthBusGate();
 
     if (prevMode === 'music' && this.audioMode !== 'music') {
       this.stopMusic();
@@ -110,6 +116,9 @@ export class AudioEngine {
 
   public resetSequence(): void {
     this.noteStep = 0;
+    this.clarityHoldUntil = 0;
+    this.lastShatterSoundTime = 0;
+    this.shatterArpStep = 0;
   }
 
   public hasLoadedMusic(): boolean {
@@ -210,6 +219,7 @@ export class AudioEngine {
     this.musicFilter.frequency.setValueAtTime(restFreq, now);
     this.musicGain.gain.cancelScheduledValues(now);
     this.musicGain.gain.setValueAtTime(restGain, now);
+    this.resetMusicFade(now);
 
     source.start(now, safeOffset);
 
@@ -243,6 +253,43 @@ export class AudioEngine {
   public stopMusic(): void {
     this.musicPausedPosition = null;
     this.stopMusicSourceOnly();
+    if (this.ctx) {
+      this.resetMusicFade(this.ctx.currentTime);
+    }
+  }
+
+  public startMusicFadeOut(durationSeconds = 1.8): void {
+    if (
+      this.audioMode !== 'music' ||
+      !this.ctx ||
+      this.ctx.state !== 'running' ||
+      !this.musicFadeGain
+    ) {
+      return;
+    }
+
+    const dur = Math.max(0.15, durationSeconds);
+    const now = this.ctx.currentTime;
+    const param = this.musicFadeGain.gain;
+
+    param.cancelScheduledValues(now);
+    const startVal = Math.max(0.0001, Math.min(1, param.value || 1));
+
+    // Smooth equal-power cosine-squared studio fade-out down to 0.0001
+    const samples = 64;
+    const curve = new Float32Array(samples);
+    for (let i = 0; i < samples; i++) {
+      const progress = i / (samples - 1);
+      const shaped = Math.cos(progress * Math.PI * 0.5);
+      curve[i] = Math.max(0.0001, startVal * shaped * shaped);
+    }
+    param.setValueCurveAtTime(curve, now, dur);
+  }
+
+  private resetMusicFade(atTime: number): void {
+    if (!this.musicFadeGain) return;
+    this.musicFadeGain.gain.cancelScheduledValues(atTime);
+    this.musicFadeGain.gain.setValueAtTime(1, atTime);
   }
 
   public triggerClarityBurst(holdForever = false): void {
@@ -260,34 +307,93 @@ export class AudioEngine {
     const freqParam = this.musicFilter.frequency;
     const gainParam = this.musicGain.gain;
 
+    const alreadyClear = now < this.clarityHoldUntil || freqParam.value >= 12000;
+
     freqParam.cancelScheduledValues(now);
     gainParam.cancelScheduledValues(now);
 
-    const currentFreq = Math.max(100, Math.min(CLEAR_FREQUENCY_HZ, freqParam.value || this.baseMuffleFreq));
+    if (holdForever) {
+      this.clarityHoldUntil = Number.POSITIVE_INFINITY;
+      const currentFreq = Math.max(
+        100,
+        Math.min(CLEAR_FREQUENCY_HZ, freqParam.value || this.baseMuffleFreq)
+      );
+      const currentGain = Math.max(0.01, gainParam.value || MUFFLED_GAIN);
+      freqParam.setValueAtTime(currentFreq, now);
+      gainParam.setValueAtTime(currentGain, now);
+      freqParam.exponentialRampToValueAtTime(CLEAR_FREQUENCY_HZ, now + 0.04);
+      gainParam.linearRampToValueAtTime(CLEAR_BURST_GAIN, now + 0.04);
+      return;
+    }
+
+    const holdTime = Math.min(0.18, Math.max(0.08, this.clarityBurstDuration * 0.3));
+
+    if (alreadyClear) {
+      // Seamless continuous clarity extension while tunneling through multiple rings (zero clicks/ramps)
+      const holdEnd = now + holdTime;
+      const decayEnd = now + this.clarityBurstDuration;
+      this.clarityHoldUntil = holdEnd;
+
+      freqParam.setValueAtTime(CLEAR_FREQUENCY_HZ, now);
+      freqParam.setValueAtTime(CLEAR_FREQUENCY_HZ, holdEnd);
+      freqParam.exponentialRampToValueAtTime(Math.max(120, this.baseMuffleFreq), decayEnd);
+
+      gainParam.setValueAtTime(CLEAR_BURST_GAIN, now);
+      gainParam.setValueAtTime(CLEAR_BURST_GAIN, holdEnd);
+      gainParam.linearRampToValueAtTime(MUFFLED_GAIN, decayEnd);
+      return;
+    }
+
+    const currentFreq = Math.max(
+      100,
+      Math.min(CLEAR_FREQUENCY_HZ, freqParam.value || this.baseMuffleFreq)
+    );
     const currentGain = Math.max(0.01, gainParam.value || MUFFLED_GAIN);
 
     freqParam.setValueAtTime(currentFreq, now);
     gainParam.setValueAtTime(currentGain, now);
 
-    // Crisp fast ramp to crystal-clear 20 kHz + slight punchy volume boost
-    const attackEnd = now + 0.028;
-    freqParam.exponentialRampToValueAtTime(CLEAR_FREQUENCY_HZ, attackEnd);
-    gainParam.linearRampToValueAtTime(CLEAR_BURST_GAIN, attackEnd);
-
-    if (holdForever) {
-      // Final ring escape: stay crystal clear throughout the 1.5s celebration!
-      return;
-    }
-
-    // Hold full clarity briefly, then smoothly decay back into the muffled frequency
-    const holdTime = Math.min(0.14, this.clarityBurstDuration * 0.28);
+    // Smooth 40ms Butterworth ramp to crystal-clear 20 kHz (zero resonant chirp)
+    const attackEnd = now + 0.04;
     const holdEnd = attackEnd + holdTime;
     const decayEnd = attackEnd + this.clarityBurstDuration;
+    this.clarityHoldUntil = holdEnd;
+
+    freqParam.exponentialRampToValueAtTime(CLEAR_FREQUENCY_HZ, attackEnd);
+    gainParam.linearRampToValueAtTime(CLEAR_BURST_GAIN, attackEnd);
 
     freqParam.setValueAtTime(CLEAR_FREQUENCY_HZ, holdEnd);
     freqParam.exponentialRampToValueAtTime(Math.max(120, this.baseMuffleFreq), decayEnd);
     gainParam.setValueAtTime(CLEAR_BURST_GAIN, holdEnd);
     gainParam.linearRampToValueAtTime(MUFFLED_GAIN, decayEnd);
+  }
+
+  private smoothMuffleAfterBounce(): void {
+    if (
+      !this.ctx ||
+      this.ctx.state !== 'running' ||
+      !this.musicFilter ||
+      !this.musicGain ||
+      !this.muffleFilterEnabled
+    ) {
+      return;
+    }
+    const now = this.ctx.currentTime;
+    // Only muffle back early if we were holding clarity during a shatter burst (not final escape)
+    if (this.clarityHoldUntil === Number.POSITIVE_INFINITY || now >= this.clarityHoldUntil) {
+      return;
+    }
+    this.clarityHoldUntil = now;
+    const freqParam = this.musicFilter.frequency;
+    const gainParam = this.musicGain.gain;
+    freqParam.cancelScheduledValues(now);
+    gainParam.cancelScheduledValues(now);
+    const currentFreq = Math.max(120, Math.min(CLEAR_FREQUENCY_HZ, freqParam.value || CLEAR_FREQUENCY_HZ));
+    const currentGain = Math.max(0.01, gainParam.value || CLEAR_BURST_GAIN);
+    freqParam.setValueAtTime(currentFreq, now);
+    freqParam.exponentialRampToValueAtTime(Math.max(120, this.baseMuffleFreq), now + 0.24);
+    gainParam.setValueAtTime(currentGain, now);
+    gainParam.linearRampToValueAtTime(MUFFLED_GAIN, now + 0.24);
   }
 
   private stopMusicSourceOnly(): void {
@@ -325,6 +431,12 @@ export class AudioEngine {
     masterGain.gain.value = this.muted ? 0 : this.volume;
     this.masterGain = masterGain;
 
+    // Dedicated synth/SFX gate bus: hard-muted (0) whenever Custom Music SFX is OFF
+    const synthBusGain = ctx.createGain();
+    synthBusGain.gain.value =
+      this.audioMode === 'music' && !this.keepMusicSfx ? 0 : 1;
+    this.synthBusGain = synthBusGain;
+
     const dryGain = ctx.createGain();
     dryGain.gain.value = 0.88;
     this.dryGain = dryGain;
@@ -341,15 +453,16 @@ export class AudioEngine {
     wetFilter.type = 'lowpass';
     wetFilter.frequency.value = 4200;
 
-    dryGain.connect(masterGain);
+    dryGain.connect(synthBusGain);
     reverbSend.connect(convolver);
     convolver.connect(wetFilter);
-    wetFilter.connect(masterGain);
+    wetFilter.connect(synthBusGain);
+    synthBusGain.connect(masterGain);
 
-    // Custom Music Reactive Low-Pass Filter Bus -> masterGain -> compressor -> (speakers + MediaStreamDest)
+    // Custom Music Reactive Low-Pass Filter Bus (flat Q=0.7 Butterworth -> zero chirp)
     const musicFilter = ctx.createBiquadFilter();
     musicFilter.type = 'lowpass';
-    musicFilter.Q.value = 1.45;
+    musicFilter.Q.value = 0.7;
     musicFilter.frequency.value = this.muffleFilterEnabled
       ? this.baseMuffleFreq
       : CLEAR_FREQUENCY_HZ;
@@ -359,8 +472,13 @@ export class AudioEngine {
     musicGain.gain.value = this.muffleFilterEnabled ? MUFFLED_GAIN : BYPASS_GAIN;
     this.musicGain = musicGain;
 
+    const musicFadeGain = ctx.createGain();
+    musicFadeGain.gain.value = 1;
+    this.musicFadeGain = musicFadeGain;
+
     musicFilter.connect(musicGain);
-    musicGain.connect(masterGain);
+    musicGain.connect(musicFadeGain);
+    musicFadeGain.connect(masterGain);
 
     masterGain.connect(compressor);
 
@@ -387,6 +505,12 @@ export class AudioEngine {
     if (!this.ctx || !this.masterGain) return;
     const target = this.muted ? 0 : this.volume;
     this.masterGain.gain.setTargetAtTime(target, this.ctx.currentTime, 0.015);
+  }
+
+  private applySynthBusGate(): void {
+    if (!this.ctx || !this.synthBusGain) return;
+    const target = this.audioMode === 'music' && !this.keepMusicSfx ? 0 : 1;
+    this.synthBusGain.gain.setTargetAtTime(target, this.ctx.currentTime, 0.01);
   }
 
   private createReverbImpulse(ctx: AudioContext, duration: number, decay: number): AudioBuffer {
@@ -435,7 +559,8 @@ export class AudioEngine {
     lp.frequency.setValueAtTime(220, now);
 
     const gain = this.ctx.createGain();
-    const peakGain = isShatter ? 0.11 : 0.045 + intensity * 0.03;
+    // -12 dB quieter ultra-subtle thud so optional SFX never overpowers the music
+    const peakGain = isShatter ? 0.028 : 0.011 + intensity * 0.008;
     gain.gain.setValueAtTime(0.0001, now);
     gain.gain.linearRampToValueAtTime(peakGain, now + 0.005);
     gain.gain.exponentialRampToValueAtTime(0.0001, now + duration);
@@ -456,6 +581,9 @@ export class AudioEngine {
     if (this.audioMode === 'music') {
       if (this.filterTriggerMode === 'bounce') {
         this.triggerClarityBurst(false);
+      } else {
+        // When returning to solid-wall bounces after a tunneling burst, smoothly muffle back down
+        this.smoothMuffleAfterBounce();
       }
       if (this.keepMusicSfx) {
         this.playSubtleImpactThud(event.pan, event.intensity, false);
@@ -574,13 +702,50 @@ export class AudioEngine {
 
     const now = this.ctx.currentTime;
     const notes = SCALES[this.scale];
-    const progress = event.totalRings > 1 ? event.ringIndex / (event.totalRings - 1) : 1;
-    const rootIdx = Math.min(notes.length - 4, Math.floor(progress * (notes.length - 4)));
+    const sinceLast = now - this.lastShatterSoundTime;
+
+    // Throttle rapid consecutive shatters (min 45ms) so Hyper-Rings tunneling plays a crisp ascending arpeggio
+    if (!event.isFinal && sinceLast < 0.045) {
+      return;
+    }
+    const isRapidTunnel = !event.isFinal && sinceLast < 0.22;
+    this.lastShatterSoundTime = now;
+
+    if (isRapidTunnel) {
+      this.shatterArpStep++;
+    } else {
+      this.shatterArpStep = 0;
+    }
 
     const panner = this.ctx.createStereoPanner();
     panner.pan.setValueAtTime(Math.max(-0.7, Math.min(0.7, event.pan)), now);
     panner.connect(this.dryGain);
     panner.connect(this.reverbSend);
+
+    if (isRapidTunnel) {
+      // Crisp, clean ascending arpeggio bell note (zero clipping during 20-40 ring shred bursts)
+      const noteIdx = this.shatterArpStep % notes.length;
+      const octaveLift = this.shatterArpStep >= notes.length ? 12 : 0;
+      const freq = midiToFreq(Math.min(96, notes[noteIdx] + octaveLift));
+
+      const osc = this.ctx.createOscillator();
+      osc.type = 'triangle';
+      osc.frequency.setValueAtTime(freq, now);
+
+      const gain = this.ctx.createGain();
+      gain.gain.setValueAtTime(0.0001, now);
+      gain.gain.linearRampToValueAtTime(0.11, now + 0.005);
+      gain.gain.exponentialRampToValueAtTime(0.0001, now + 0.22);
+
+      osc.connect(gain);
+      gain.connect(panner);
+      osc.start(now);
+      osc.stop(now + 0.24);
+      return;
+    }
+
+    const progress = event.totalRings > 1 ? event.ringIndex / (event.totalRings - 1) : 1;
+    const rootIdx = Math.min(notes.length - 4, Math.floor(progress * (notes.length - 4)));
 
     if (this.noiseBuffer) {
       const noise = this.ctx.createBufferSource();
@@ -640,6 +805,8 @@ export class AudioEngine {
     this.keepAliveOsc = null;
     this.musicFilter?.disconnect();
     this.musicGain?.disconnect();
+    this.musicFadeGain?.disconnect();
+    this.synthBusGain?.disconnect();
     this.compressor?.disconnect();
     this.masterGain?.disconnect();
     this.dryGain?.disconnect();
@@ -651,6 +818,8 @@ export class AudioEngine {
     this.mediaStreamDest = null;
     this.musicFilter = null;
     this.musicGain = null;
+    this.musicFadeGain = null;
+    this.synthBusGain = null;
     this.musicBuffer = null;
   }
 }

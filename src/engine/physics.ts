@@ -17,6 +17,10 @@ const MAX_FRAME_DT = 0.05;
 const MAX_SPEED = 2350;
 const MIN_BOUNCE_SPEED = 320;
 const BOUNCE_SOUND_COOLDOWN = 0.036; // seconds
+const MAX_HYPER_PARTICLES = 250;
+const MAX_CLASSIC_PARTICLES = 600;
+const HYPER_INNER_RADIUS = 110;
+const HYPER_RING_GROWTH = 1.038; // ~3.8% radial step -> crisp separated CD grooves & big 15-50 ring highway bursts
 
 export interface Ring {
   id: number;
@@ -103,6 +107,7 @@ export interface ShatterEvent {
 export interface PhysicsCallbacks {
   onBounce?: (event: BounceEvent) => void;
   onShatter?: (event: ShatterEvent) => void;
+  onOutroFadeStart?: (fadeDurationSeconds: number) => void;
   onEscapeHoldComplete?: () => void;
 }
 
@@ -156,6 +161,8 @@ export class PhysicsEngine {
   public screenShake = 0;
   public counterValue = 0;
   public counterPop = 0;
+  public cameraScale = 1;
+  public targetCameraScale = 1;
 
   private config: SimulationConfig;
   private callbacks: PhysicsCallbacks;
@@ -168,6 +175,7 @@ export class PhysicsEngine {
   private clarityCountdownTimeLeft = 0;
   private clarityCountdownRate = 0;
   private outroBurstTimer = 0;
+  private outroFadeTriggered = false;
 
   constructor(config: SimulationConfig, callbacks: PhysicsCallbacks = {}) {
     this.config = { ...config, balls: config.balls.map((b) => ({ ...b })) };
@@ -203,9 +211,10 @@ export class PhysicsEngine {
     }
 
     const gapRad = (nextConfig.gapSize * Math.PI) / 180;
+    const isHyper = nextConfig.simulationMode === 'hyper-rings';
     for (let i = 0; i < this.rings.length; i++) {
       const ring = this.rings[i];
-      const rc = getRingColor(nextConfig.colorTheme, i, this.rings.length);
+      const rc = getRingColor(nextConfig.colorTheme, i, this.rings.length, isHyper);
       ring.color = rc.stroke;
       ring.glowColor = rc.glow;
       ring.hue = rc.hue;
@@ -237,6 +246,8 @@ export class PhysicsEngine {
     this.rng = createMulberry32(cfg.seed);
 
     this.rings = this.buildRings(cfg);
+    this.cameraScale = this.computeTargetCameraScale(cfg, 0);
+    this.targetCameraScale = this.cameraScale;
     this.balls = this.createInitialBalls(cfg, this.rings[0]);
     this.particles = [];
     this.shockwaves = [];
@@ -261,6 +272,7 @@ export class PhysicsEngine {
     this.clarityCountdownRate = 0;
     this.counterPop = 0;
     this.outroBurstTimer = 0;
+    this.outroFadeTriggered = false;
   }
 
   public getStats(): SimulationStats {
@@ -275,16 +287,69 @@ export class PhysicsEngine {
     };
   }
 
+  private computeTargetCameraScale(cfg: SimulationConfig, activeIdx: number): number {
+    if (cfg.simulationMode !== 'hyper-rings' || this.rings.length === 0) {
+      return 1;
+    }
+    const clampedIdx = Math.min(activeIdx, this.rings.length - 1);
+    const activeRadius = this.rings[clampedIdx].radius;
+    const remaining = Math.max(0, this.rings.length - activeIdx);
+    // Keep innermost active ring framed at ~210px screen radius (showing ~40+ crisp CD rings),
+    // smoothly expanding up to ~385px over the final 25 rings for a dramatic finale!
+    const finaleT = remaining < 25 ? 1 - remaining / 25 : 0;
+    const desiredActiveScreenR = 210 + finaleT * 175;
+    return desiredActiveScreenR / Math.max(1, activeRadius);
+  }
+
   private buildRings(cfg: SimulationConfig): Ring[] {
+    const gapRad = (cfg.gapSize * Math.PI) / 180;
+    const basePhase = this.rng() * Math.PI * 2;
+    const rings: Ring[] = [];
+
+    if (cfg.simulationMode === 'hyper-rings') {
+      const count = Math.max(50, Math.min(500, Math.round(cfg.ringCount)));
+      let radius = HYPER_INNER_RADIUS;
+
+      // Rigid "Spinning CD" with ONE aligned wide pie-slice highway radiating straight outward.
+      // All rings rotate at the exact same angular velocity, with a tiny organic ±0.05 rad (±3°)
+      // soundwave jitter along the highway edge while keeping the corridor wide open.
+      const sharedSpeedFactor = 0.92;
+      const sharedDirection: 1 | -1 = 1;
+
+      for (let i = 0; i < count; i++) {
+        // Crisp thin stroke (~1.25% of radius -> ~2.6px–4.5px on screen with clear dark gaps)
+        const thickness = Math.max(2.2, radius * 0.0125);
+        const organicJitter = (this.rng() - 0.5) * 0.1; // ±0.05 radians (±2.86°)
+        const startAngle = normalizeAngle(basePhase + organicJitter);
+        const rc = getRingColor(cfg.colorTheme, i, count, true);
+
+        rings.push({
+          id: i,
+          radius,
+          thickness,
+          angle: startAngle,
+          angularVelocity: sharedSpeedFactor * cfg.rotationSpeed * sharedDirection,
+          baseSpeedFactor: sharedSpeedFactor,
+          direction: sharedDirection,
+          gapAngle: gapRad,
+          color: rc.stroke,
+          glowColor: rc.glow,
+          hue: rc.hue,
+          broken: false,
+          flash: 0,
+        });
+
+        radius *= HYPER_RING_GROWTH;
+      }
+
+      return rings;
+    }
+
     const count = Math.max(3, Math.min(30, Math.round(cfg.ringCount)));
     const minRadius = count > 20 ? 92 : count > 14 ? 105 : 118;
     const maxRadius = 472;
     const step = count > 1 ? (maxRadius - minRadius) / (count - 1) : 0;
     const thickness = Math.max(6.5, Math.min(13, step * 0.34 || 12));
-    const gapRad = (cfg.gapSize * Math.PI) / 180;
-
-    const basePhase = this.rng() * Math.PI * 2;
-    const rings: Ring[] = [];
 
     for (let i = 0; i < count; i++) {
       const t = count > 1 ? i / (count - 1) : 0;
@@ -320,7 +385,11 @@ export class PhysicsEngine {
   private createInitialBalls(cfg: SimulationConfig, innerRing?: Ring): Ball[] {
     const count = Math.max(1, Math.min(4, Math.round(cfg.ballCount)));
     const innerLimit = innerRing ? innerRing.radius - innerRing.thickness * 0.5 : 112;
-    const radius = cfg.ballSize;
+    const isHyper = cfg.simulationMode === 'hyper-rings';
+    const worldScale = isHyper ? 1 / Math.max(1e-9, this.cameraScale) : 1;
+    const radius = isHyper
+      ? Math.max(11, Math.min(26, cfg.ballSize * 0.9)) * worldScale
+      : cfg.ballSize;
     const balls: Ball[] = [];
 
     if (count === 1) {
@@ -330,9 +399,9 @@ export class PhysicsEngine {
         launchSign > 0
           ? -0.45 + (this.rng() - 0.5) * 0.5
           : Math.PI + 0.45 + (this.rng() - 0.5) * 0.5;
-      const initialSpeed = 340 + this.rng() * 140;
-      const jitterX = (this.rng() - 0.5) * 18;
-      const jitterY = -16 + (this.rng() - 0.5) * 16;
+      const initialSpeed = (340 + this.rng() * 140) * worldScale;
+      const jitterX = (this.rng() - 0.5) * 18 * worldScale;
+      const jitterY = (-16 + (this.rng() - 0.5) * 16) * worldScale;
 
       balls.push({
         id: 0,
@@ -366,7 +435,7 @@ export class PhysicsEngine {
 
       // Launch each ball outward/tangentially with slight seeded variation so they race independently
       const launchAngle = slotAngle + 0.55 + (this.rng() - 0.5) * 0.65;
-      const initialSpeed = 350 + this.rng() * 150;
+      const initialSpeed = (350 + this.rng() * 150) * worldScale;
 
       balls.push({
         id: i,
@@ -442,13 +511,50 @@ export class PhysicsEngine {
       }
     }
 
-    // Integrate all balls (keep gentle gravity during outro so balls bounce vibrantly)
+    // Smoothly zoom out camera in Hyper-Rings mode (~8% lerp per 60fps frame, frame-rate independent)
+    const isHyper = this.config.simulationMode === 'hyper-rings';
+    if (isHyper) {
+      this.targetCameraScale = this.computeTargetCameraScale(this.config, this.activeRingIndex);
+      const prevScale = this.cameraScale;
+      const lerpAlpha = 1 - Math.pow(1 - 0.08, dt * 60);
+      this.cameraScale += (this.targetCameraScale - this.cameraScale) * lerpAlpha;
+
+      // Keep ball screen-space velocity and visible size crisp & proportional as camera pulls back
+      if (prevScale > 0 && this.cameraScale > 0 && Math.abs(prevScale - this.cameraScale) > 1e-12) {
+        const zoomFactor = prevScale / this.cameraScale; // > 1 when zooming out
+        const velCompensation = Math.pow(zoomFactor, 0.9);
+        const minScreenR = Math.max(12, Math.min(26, this.config.ballSize * 0.9));
+        const maxWorldSpd = 1750 / Math.max(1e-9, this.cameraScale);
+        for (const ball of this.balls) {
+          ball.vx *= velCompensation;
+          ball.vy *= velCompensation;
+          const spd = Math.hypot(ball.vx, ball.vy);
+          if (spd > maxWorldSpd) {
+            const clampScale = maxWorldSpd / spd;
+            ball.vx *= clampScale;
+            ball.vy *= clampScale;
+          }
+          if (!this.config.growOnBounce) {
+            ball.radius = minScreenR / this.cameraScale;
+          } else {
+            ball.radius = Math.max(ball.radius, minScreenR / this.cameraScale);
+          }
+        }
+      }
+    } else {
+      this.cameraScale = 1;
+      this.targetCameraScale = 1;
+    }
+
+    const worldScale = isHyper ? 1 / Math.max(1e-9, this.cameraScale) : 1;
+
+    // Integrate all balls (scale gravity by worldScale so on-screen motion stays snappy at any zoom!)
     const gravityScale = this.escapedAll ? 0.38 : 1;
     for (const ball of this.balls) {
       if (ball.hitFlash > 0) {
         ball.hitFlash = Math.max(0, ball.hitFlash - dt * 6);
       }
-      ball.vy += this.config.gravity * gravityScale * dt;
+      ball.vy += this.config.gravity * gravityScale * worldScale * dt;
       ball.x += ball.vx * dt;
       ball.y += ball.vy * dt;
     }
@@ -458,16 +564,24 @@ export class PhysicsEngine {
       this.resolveBallCollisions();
     }
 
-    // Check every ball against the active innermost ring (or viewport bounds if escaped)
+    // Check every ball against active innermost rings (supports multi-ring tunneling per sub-step)
     for (const ball of this.balls) {
       if (this.activeRingIndex < this.rings.length) {
-        const ring = this.rings[this.activeRingIndex];
-        const dx = ball.x - CENTER_X;
-        const dy = ball.y - CENTER_Y;
-        const dist = Math.hypot(dx, dy);
-        const innerLimit = ring.radius - ring.thickness * 0.5;
+        let checks = 0;
+        const maxChecks = this.config.simulationMode === 'hyper-rings' ? 64 : 4;
 
-        if (dist + ball.radius >= innerLimit && dist > 0.0001) {
+        while (this.activeRingIndex < this.rings.length && checks < maxChecks) {
+          checks++;
+          const ring = this.rings[this.activeRingIndex];
+          const dx = ball.x - CENTER_X;
+          const dy = ball.y - CENTER_Y;
+          const dist = Math.hypot(dx, dy);
+          const innerLimit = ring.radius - ring.thickness * 0.5;
+
+          if (dist + ball.radius < innerLimit || dist <= 0.0001) {
+            break;
+          }
+
           const ballAngle = Math.atan2(dy, dx);
           const halfGap = ring.gapAngle * 0.5;
           const angleDiff = Math.abs(shortestAngleDiff(ballAngle, ring.angle));
@@ -475,55 +589,67 @@ export class PhysicsEngine {
           if (angleDiff <= halfGap) {
             if (dist >= ring.radius - ball.radius * 0.35) {
               this.shatterRing(ring, ball);
+              // Continue loop to shatter any subsequent concentric rings already crossed through their gaps
+              continue;
             }
+            break;
           } else if (dist > innerLimit) {
             this.shatterRing(ring, ball);
+            continue;
           } else {
             this.handleSolidRingBounce(ball, ring, dx, dy, dist, innerLimit);
+            break;
           }
         }
       } else {
-        // Keep escaped balls lively & bouncing crisply off the 1080x1920 viewport walls during outro
-        const pad = ball.radius + 16;
+        // Keep escaped balls lively & bouncing crisply off the visible 1080x1920 viewport walls in world space
+        const halfWorldW = (CANVAS_WIDTH * 0.5) / Math.max(1e-9, this.cameraScale);
+        const halfWorldH = (CANVAS_HEIGHT * 0.5) / Math.max(1e-9, this.cameraScale);
+        const pad = ball.radius + 16 * worldScale;
+        const leftWall = CENTER_X - halfWorldW;
+        const rightWall = CENTER_X + halfWorldW;
+        const topWall = CENTER_Y - halfWorldH;
+        const bottomWall = CENTER_Y + halfWorldH;
+
         let hitEdge = false;
         let edgeX = ball.x;
         let edgeY = ball.y;
         let nx = 0;
         let ny = 0;
 
-        if (ball.x < pad) {
-          ball.x = pad;
+        if (ball.x < leftWall + pad) {
+          ball.x = leftWall + pad;
           ball.vx = Math.abs(ball.vx) * 0.96;
           hitEdge = true;
-          edgeX = 0;
+          edgeX = leftWall;
           nx = 1;
-        } else if (ball.x > CANVAS_WIDTH - pad) {
-          ball.x = CANVAS_WIDTH - pad;
+        } else if (ball.x > rightWall - pad) {
+          ball.x = rightWall - pad;
           ball.vx = -Math.abs(ball.vx) * 0.96;
           hitEdge = true;
-          edgeX = CANVAS_WIDTH;
+          edgeX = rightWall;
           nx = -1;
         }
 
-        if (ball.y < pad) {
-          ball.y = pad;
+        if (ball.y < topWall + pad) {
+          ball.y = topWall + pad;
           ball.vy = Math.abs(ball.vy) * 0.96;
           hitEdge = true;
-          edgeY = 0;
+          edgeY = topWall;
           ny = 1;
-        } else if (ball.y > CANVAS_HEIGHT - pad) {
-          ball.y = CANVAS_HEIGHT - pad;
-          // Lively floor bounce so balls stay soaring through 5-10s outros
-          ball.vy = -Math.max(580, Math.abs(ball.vy) * 0.97);
+        } else if (ball.y > bottomWall - pad) {
+          ball.y = bottomWall - pad;
+          ball.vy = -Math.max(580 * worldScale, Math.abs(ball.vy) * 0.97);
           hitEdge = true;
-          edgeY = CANVAS_HEIGHT;
+          edgeY = bottomWall;
           ny = -1;
         }
 
         if (hitEdge) {
           const speed = Math.hypot(ball.vx, ball.vy);
-          if (speed < 520 && speed > 0.001) {
-            const boost = 520 / speed;
+          const minOutroSpeed = 520 * worldScale;
+          if (speed < minOutroSpeed && speed > 0.001) {
+            const boost = minOutroSpeed / speed;
             ball.vx *= boost;
             ball.vy *= boost;
           }
@@ -544,6 +670,15 @@ export class PhysicsEngine {
       }
 
       const outroTarget = Math.max(1.5, this.config.outroDuration || DEFAULT_OUTRO_DURATION);
+      const fadeDuration = Math.min(1.8, outroTarget * 0.65);
+      if (
+        !this.outroFadeTriggered &&
+        this.escapeHoldTimer >= Math.max(0, outroTarget - fadeDuration)
+      ) {
+        this.outroFadeTriggered = true;
+        this.callbacks.onOutroFadeStart?.(fadeDuration);
+      }
+
       if (this.escapeHoldTimer >= outroTarget) {
         this.completed = true;
         if (!this.completionNotified) {
@@ -614,9 +749,14 @@ export class PhysicsEngine {
   }
 
   private clampBallSpeed(ball: Ball): void {
+    const worldScale =
+      this.config.simulationMode === 'hyper-rings'
+        ? 1 / Math.max(1e-9, this.cameraScale)
+        : 1;
+    const maxWorldSpeed = MAX_SPEED * worldScale;
     const speed = Math.hypot(ball.vx, ball.vy);
-    if (speed > MAX_SPEED) {
-      const scale = MAX_SPEED / speed;
+    if (speed > maxWorldSpeed) {
+      const scale = maxWorldSpeed / speed;
       ball.vx *= scale;
       ball.vy *= scale;
     }
@@ -630,6 +770,8 @@ export class PhysicsEngine {
     dist: number,
     innerLimit: number
   ): void {
+    const isHyper = this.config.simulationMode === 'hyper-rings';
+    const worldScale = isHyper ? 1 / Math.max(1e-9, this.cameraScale) : 1;
     const nx = dx / dist;
     const ny = dy / dist;
 
@@ -653,12 +795,18 @@ export class PhysicsEngine {
     const ringSurfaceTangentSpeed = ring.angularVelocity * ring.radius;
     let newVt = vDotT + (ringSurfaceTangentSpeed - vDotT) * 0.055;
 
-    if (Math.abs(newVt) < 35) {
-      newVt += (ring.direction || 1) * 45;
+    if (Math.abs(newVt) < 35 * worldScale) {
+      newVt += (ring.direction || 1) * 45 * worldScale;
     }
 
     let vx = nx * newVn + tx * newVt;
     let vy = ny * newVn + ty * newVt;
+
+    // In Hyper-Rings mode, add a lively upward/inward kick when bouncing near the bottom
+    // so the ball never loses momentum or rolls sluggishly along the bottom arc
+    if (isHyper && ny > 0.5) {
+      vy -= 140 * worldScale;
+    }
 
     if (this.config.speedUpOnBounce) {
       vx *= 1.022;
@@ -666,9 +814,15 @@ export class PhysicsEngine {
     }
 
     const speed = Math.hypot(vx, vy);
-    const minSpeed = this.config.bounciness >= 0.94 ? MIN_BOUNCE_SPEED : 140;
-    if (speed > MAX_SPEED) {
-      const scale = MAX_SPEED / speed;
+    const maxWorldSpeed = (isHyper ? 1750 : MAX_SPEED) * worldScale;
+    const baseMinSpeed = isHyper
+      ? 620
+      : this.config.bounciness >= 0.94
+        ? MIN_BOUNCE_SPEED
+        : 140;
+    const minSpeed = baseMinSpeed * worldScale;
+    if (speed > maxWorldSpeed) {
+      const scale = maxWorldSpeed / speed;
       vx *= scale;
       vy *= scale;
     } else if (speed < minSpeed && speed > 0.001) {
@@ -681,8 +835,14 @@ export class PhysicsEngine {
     ball.vy = vy;
 
     if (this.config.growOnBounce && this.config.growthPerBounce > 0) {
-      const maxAllowedRadius = Math.min(72, Math.max(this.config.ballSize, innerLimit * 0.42));
-      ball.radius = Math.min(maxAllowedRadius, ball.radius + this.config.growthPerBounce);
+      const maxAllowedRadius = Math.min(
+        72 * worldScale,
+        Math.max(this.config.ballSize * worldScale, innerLimit * 0.42)
+      );
+      ball.radius = Math.min(
+        maxAllowedRadius,
+        ball.radius + this.config.growthPerBounce * worldScale
+      );
       const nextClamped = Math.max(0, innerLimit - ball.radius);
       ball.x = CENTER_X + nx * nextClamped;
       ball.y = CENTER_Y + ny * nextClamped;
@@ -691,17 +851,18 @@ export class PhysicsEngine {
     this.bounceCount++;
     ring.flash = 1;
     ball.hitFlash = 1;
-    this.screenShake = Math.min(8, this.screenShake + Math.min(3.5, vDotN / 550));
+    const screenVn = vDotN * this.cameraScale;
+    this.screenShake = Math.min(8, this.screenShake + Math.min(3.5, screenVn / 550));
 
     const impactX = CENTER_X + nx * innerLimit;
     const impactY = CENTER_Y + ny * innerLimit;
     const sparkColor = this.balls.length > 1 ? ball.color : ring.color;
-    this.spawnBounceSparks(impactX, impactY, -nx, -ny, sparkColor, Math.min(1, vDotN / 900));
+    this.spawnBounceSparks(impactX, impactY, -nx, -ny, sparkColor, Math.min(1, screenVn / 900));
 
     if (this.bounceAudioCooldown <= 0) {
       this.bounceAudioCooldown = BOUNCE_SOUND_COOLDOWN;
-      const pan = Math.max(-0.85, Math.min(0.85, dx / 480));
-      const intensity = Math.max(0.25, Math.min(1, vDotN / 1050));
+      const pan = Math.max(-0.85, Math.min(0.85, (dx * this.cameraScale) / 480));
+      const intensity = Math.max(0.25, Math.min(1, screenVn / 1050));
       this.callbacks.onBounce?.({
         bounceCount: this.bounceCount,
         escapedRings: this.activeRingIndex,
@@ -743,54 +904,103 @@ export class PhysicsEngine {
       }
     }
 
-    this.screenShake = Math.min(14, this.screenShake + (isFinal ? 12 : 5.5));
+    const isHyper = this.config.simulationMode === 'hyper-rings';
+    const worldScale = isHyper ? 1 / Math.max(1e-9, this.cameraScale) : 1;
+    this.screenShake = Math.min(
+      isHyper && !isFinal ? 4.5 : 14,
+      this.screenShake + (isFinal ? 12 : isHyper ? 0.65 : 5.5)
+    );
 
-    const halfGap = ring.gapAngle * 0.5;
-    const solidSpan = Math.PI * 2 - ring.gapAngle;
-    const shardCount = isFinal ? 40 : 32;
+    if (isHyper && !isFinal) {
+      // Lightweight 3-5 crisp glowing sparks per shredded thin ring, strictly capped at 250 particles for 60 FPS
+      const sparkCount = 4;
+      const baseTheta = Math.atan2(escapingBall.y - CENTER_Y, escapingBall.x - CENTER_X);
+      for (let i = 0; i < sparkCount; i++) {
+        const theta = baseTheta + (this.rng() - 0.5) * 1.35;
+        const px = CENTER_X + Math.cos(theta) * ring.radius;
+        const py = CENTER_Y + Math.sin(theta) * ring.radius;
+        const radialSpeed = (160 + this.rng() * 290) * worldScale;
+        const tangentJitter = (this.rng() - 0.5) * 180 * worldScale;
+        const vx = Math.cos(theta) * radialSpeed - Math.sin(theta) * tangentJitter;
+        const vy = Math.sin(theta) * radialSpeed + Math.cos(theta) * tangentJitter;
+        const maxLife = 0.28 + this.rng() * 0.28;
 
-    for (let i = 0; i < shardCount; i++) {
-      const frac = (i + 0.5) / shardCount;
-      const theta = ring.angle + halfGap + frac * solidSpan;
-      const px = CENTER_X + Math.cos(theta) * ring.radius;
-      const py = CENTER_Y + Math.sin(theta) * ring.radius;
+        this.pushParticle({
+          x: px,
+          y: py,
+          vx,
+          vy,
+          size: (2.5 + this.rng() * 3.0) * worldScale,
+          color: i === 0 ? '#ffffff' : ring.color,
+          alpha: 1,
+          life: maxLife,
+          maxLife,
+          kind: 'spark',
+          rotation: 0,
+          vRot: 0,
+          length: 0,
+        });
+      }
 
-      const radialSpeed = 140 + this.rng() * 340 + (isFinal ? 180 : 0);
-      const tangentJitter = (this.rng() - 0.5) * 160;
-      const vx = Math.cos(theta) * radialSpeed - Math.sin(theta) * tangentJitter;
-      const vy = Math.sin(theta) * radialSpeed + Math.cos(theta) * tangentJitter - 60;
+      if (this.activeRingIndex % 15 === 0 && this.shockwaves.length < 4) {
+        this.shockwaves.push({
+          x: CENTER_X,
+          y: CENTER_Y,
+          radius: ring.radius,
+          maxRadius: ring.radius + 75 * worldScale,
+          color: ring.color,
+          alpha: 0.45,
+          lineWidth: 2.5,
+        });
+      }
+    } else {
+      const halfGap = ring.gapAngle * 0.5;
+      const solidSpan = Math.PI * 2 - ring.gapAngle;
+      const shardCount = isFinal ? 40 : 32;
 
-      const isArcShard = i % 2 === 0;
-      const maxLife = 0.55 + this.rng() * 0.55;
+      for (let i = 0; i < shardCount; i++) {
+        const frac = (i + 0.5) / shardCount;
+        const theta = ring.angle + halfGap + frac * solidSpan;
+        const px = CENTER_X + Math.cos(theta) * ring.radius;
+        const py = CENTER_Y + Math.sin(theta) * ring.radius;
 
-      this.particles.push({
-        x: px,
-        y: py,
-        vx,
-        vy,
-        size: isArcShard ? ring.thickness * 0.85 : 3.5 + this.rng() * 5.5,
-        color: ring.color,
-        alpha: 1,
-        life: maxLife,
-        maxLife,
-        kind: isArcShard ? 'shard' : 'spark',
-        rotation: theta + Math.PI / 2,
-        vRot: (this.rng() - 0.5) * 8,
-        length: isArcShard ? 14 + this.rng() * 18 : 0,
+        const radialSpeed = (140 + this.rng() * 340 + (isFinal ? 180 : 0)) * worldScale;
+        const tangentJitter = (this.rng() - 0.5) * 160 * worldScale;
+        const vx = Math.cos(theta) * radialSpeed - Math.sin(theta) * tangentJitter;
+        const vy = Math.sin(theta) * radialSpeed + Math.cos(theta) * tangentJitter - 60 * worldScale;
+
+        const isArcShard = i % 2 === 0;
+        const maxLife = 0.55 + this.rng() * 0.55;
+
+        this.pushParticle({
+          x: px,
+          y: py,
+          vx,
+          vy,
+          size: (isArcShard ? Math.max(3, Math.min(10, ring.thickness * this.cameraScale * 0.85)) : 3.5 + this.rng() * 5.5) * worldScale,
+          color: ring.color,
+          alpha: 1,
+          life: maxLife,
+          maxLife,
+          kind: isArcShard ? 'shard' : 'spark',
+          rotation: theta + Math.PI / 2,
+          vRot: (this.rng() - 0.5) * 8,
+          length: isArcShard ? (14 + this.rng() * 18) * worldScale : 0,
+        });
+      }
+
+      this.shockwaves.push({
+        x: CENTER_X,
+        y: CENTER_Y,
+        radius: ring.radius,
+        maxRadius: ring.radius + (isFinal ? 240 : 85) * worldScale,
+        color: isFinal ? escapingBall.color : ring.color,
+        alpha: isFinal ? 0.92 : 0.65,
+        lineWidth: isFinal ? 8 : 4,
       });
     }
 
-    this.shockwaves.push({
-      x: CENTER_X,
-      y: CENTER_Y,
-      radius: ring.radius,
-      maxRadius: ring.radius + (isFinal ? 240 : 85),
-      color: isFinal ? escapingBall.color : ring.color,
-      alpha: isFinal ? 0.92 : 0.65,
-      lineWidth: isFinal ? 8 : 4,
-    });
-
-    const pan = Math.max(-0.85, Math.min(0.85, (escapingBall.x - CENTER_X) / 480));
+    const pan = Math.max(-0.85, Math.min(0.85, ((escapingBall.x - CENTER_X) * this.cameraScale) / 480));
     this.callbacks.onShatter?.({
       ringIndex,
       escapedRings: this.activeRingIndex,
@@ -804,9 +1014,22 @@ export class PhysicsEngine {
       this.escapedAll = true;
       this.escapeHoldTimer = 0;
       this.outroBurstTimer = 0;
+      this.outroFadeTriggered = false;
       this.winner = escapingBall;
       this.spawnCelebrationBurst(escapingBall);
     }
+  }
+
+  private pushParticle(particle: Particle): void {
+    const cap =
+      this.config.simulationMode === 'hyper-rings'
+        ? MAX_HYPER_PARTICLES
+        : MAX_CLASSIC_PARTICLES;
+    if (this.particles.length >= cap) {
+      // Recycle oldest particle slot in-place for zero GC stutter at 60 FPS
+      this.particles.shift();
+    }
+    this.particles.push(particle);
   }
 
   private spawnBounceSparks(
@@ -817,21 +1040,23 @@ export class PhysicsEngine {
     color: string,
     intensity: number
   ): void {
-    const count = Math.round(8 + intensity * 8);
+    const isHyper = this.config.simulationMode === 'hyper-rings';
+    const worldScale = isHyper ? 1 / Math.max(1e-9, this.cameraScale) : 1;
+    const count = isHyper ? Math.round(4 + intensity * 4) : Math.round(8 + intensity * 8);
     const baseAngle = Math.atan2(inwardNy, inwardNx);
 
     for (let i = 0; i < count; i++) {
       const spread = (this.rng() - 0.5) * 1.9;
       const angle = baseAngle + spread;
-      const speed = (130 + this.rng() * 340) * (0.65 + intensity * 0.65);
+      const speed = (130 + this.rng() * 340) * (0.65 + intensity * 0.65) * worldScale;
       const maxLife = 0.24 + this.rng() * 0.34;
 
-      this.particles.push({
+      this.pushParticle({
         x,
         y,
         vx: Math.cos(angle) * speed,
         vy: Math.sin(angle) * speed,
-        size: 2.5 + this.rng() * 4,
+        size: (2.5 + this.rng() * 4) * worldScale,
         color: i % 3 === 0 ? '#ffffff' : color,
         alpha: 1,
         life: maxLife,
@@ -845,10 +1070,14 @@ export class PhysicsEngine {
   }
 
   private spawnCelebrationBurst(winner: Ball): void {
+    const worldScale =
+      this.config.simulationMode === 'hyper-rings'
+        ? 1 / Math.max(1e-9, this.cameraScale)
+        : 1;
     const burstCount = 125;
     for (let i = 0; i < burstCount; i++) {
       const angle = this.rng() * Math.PI * 2;
-      const speed = 220 + this.rng() * 800;
+      const speed = (220 + this.rng() * 800) * worldScale;
       const rc = getRingColor(this.config.colorTheme, i % 12, 12);
       const maxLife = 0.95 + this.rng() * 0.9;
       const originX = i % 3 === 0 ? CENTER_X : winner.x;
@@ -860,8 +1089,8 @@ export class PhysicsEngine {
         x: originX,
         y: originY,
         vx: Math.cos(angle) * speed,
-        vy: Math.sin(angle) * speed - 120,
-        size: 4 + this.rng() * 7,
+        vy: Math.sin(angle) * speed - 120 * worldScale,
+        size: (4 + this.rng() * 7) * worldScale,
         color,
         alpha: 1,
         life: maxLife,
@@ -869,7 +1098,7 @@ export class PhysicsEngine {
         kind: i % 2 === 0 ? 'confetti' : 'spark',
         rotation: this.rng() * Math.PI * 2,
         vRot: (this.rng() - 0.5) * 12,
-        length: 12 + this.rng() * 14,
+        length: (12 + this.rng() * 14) * worldScale,
       });
     }
 
@@ -877,7 +1106,7 @@ export class PhysicsEngine {
       x: winner.x,
       y: winner.y,
       radius: winner.radius,
-      maxRadius: 460,
+      maxRadius: 460 * worldScale,
       color: '#ffffff',
       alpha: 0.95,
       lineWidth: 7,
@@ -885,8 +1114,8 @@ export class PhysicsEngine {
     this.shockwaves.push({
       x: CENTER_X,
       y: CENTER_Y,
-      radius: 472,
-      maxRadius: 780,
+      radius: 472 * worldScale,
+      maxRadius: 780 * worldScale,
       color: winner.color,
       alpha: 0.8,
       lineWidth: 5,
@@ -896,24 +1125,28 @@ export class PhysicsEngine {
   private spawnOutroPulseBurst(): void {
     const focusBall = this.winner ?? this.balls[0];
     if (!focusBall) return;
+    const worldScale =
+      this.config.simulationMode === 'hyper-rings'
+        ? 1 / Math.max(1e-9, this.cameraScale)
+        : 1;
 
     // Periodic subtle celebratory fireworks around the ball & center so 5-10s drops stay kinetic
     const count = 28;
     for (let i = 0; i < count; i++) {
       const angle = this.rng() * Math.PI * 2;
-      const speed = 150 + this.rng() * 440;
+      const speed = (150 + this.rng() * 440) * worldScale;
       const rc = getRingColor(this.config.colorTheme, Math.floor(this.rng() * 12), 12);
       const maxLife = 0.65 + this.rng() * 0.65;
       const fromCenter = i % 3 === 0;
-      const ox = fromCenter ? CENTER_X + (this.rng() - 0.5) * 260 : focusBall.x;
-      const oy = fromCenter ? CENTER_Y + (this.rng() - 0.5) * 140 : focusBall.y;
+      const ox = fromCenter ? CENTER_X + (this.rng() - 0.5) * 260 * worldScale : focusBall.x;
+      const oy = fromCenter ? CENTER_Y + (this.rng() - 0.5) * 140 * worldScale : focusBall.y;
 
       this.particles.push({
         x: ox,
         y: oy,
         vx: Math.cos(angle) * speed,
-        vy: Math.sin(angle) * speed - 70,
-        size: 3 + this.rng() * 4.5,
+        vy: Math.sin(angle) * speed - 70 * worldScale,
+        size: (3 + this.rng() * 4.5) * worldScale,
         color: i % 4 === 0 ? '#ffffff' : i % 2 === 0 ? focusBall.color : rc.stroke,
         alpha: 0.9,
         life: maxLife,
@@ -921,15 +1154,15 @@ export class PhysicsEngine {
         kind: i % 3 === 0 ? 'confetti' : 'spark',
         rotation: this.rng() * Math.PI * 2,
         vRot: (this.rng() - 0.5) * 10,
-        length: 9 + this.rng() * 10,
+        length: (9 + this.rng() * 10) * worldScale,
       });
     }
 
     this.shockwaves.push({
       x: CENTER_X,
       y: CENTER_Y,
-      radius: 90,
-      maxRadius: 520,
+      radius: 90 * worldScale,
+      maxRadius: 520 * worldScale,
       color: focusBall.color,
       alpha: 0.42,
       lineWidth: 3.5,
@@ -961,6 +1194,11 @@ export class PhysicsEngine {
       }
     }
 
+    const worldScale =
+      this.config.simulationMode === 'hyper-rings'
+        ? 1 / Math.max(1e-9, this.cameraScale)
+        : 1;
+
     let writeIdx = 0;
     for (let i = 0; i < this.particles.length; i++) {
       const p = this.particles[i];
@@ -970,7 +1208,7 @@ export class PhysicsEngine {
       const drag = p.kind === 'confetti' ? 0.985 : 0.992;
       p.vx *= Math.pow(drag, dt * 60);
       p.vy *= Math.pow(drag, dt * 60);
-      p.vy += (p.kind === 'shard' ? 420 : p.kind === 'confetti' ? 320 : 220) * dt;
+      p.vy += (p.kind === 'shard' ? 420 : p.kind === 'confetti' ? 320 : 220) * worldScale * dt;
       p.x += p.vx * dt;
       p.y += p.vy * dt;
       p.rotation += p.vRot * dt;
@@ -983,7 +1221,7 @@ export class PhysicsEngine {
     let swWrite = 0;
     for (let i = 0; i < this.shockwaves.length; i++) {
       const sw = this.shockwaves[i];
-      const expandRate = (sw.maxRadius - sw.radius) * 5.2 + 95;
+      const expandRate = (sw.maxRadius - sw.radius) * 5.2 + 95 * worldScale;
       sw.radius += expandRate * dt;
       sw.alpha -= dt * 1.45;
       if (sw.alpha <= 0 || sw.radius >= sw.maxRadius) continue;

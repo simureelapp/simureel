@@ -27,6 +27,7 @@ import {
   type PresetId,
   type ScaleType,
   type SimulationConfig,
+  type SimulationMode,
 } from '../types/simulation';
 import type { ProFeatureReason } from '../utils/pro';
 import { BallSkinsPanel } from './BallSkinsPanel';
@@ -213,7 +214,7 @@ export function Sidebar({
           ) : null}
         </div>
 
-        <div className={`grid grid-cols-3 gap-2 ${disabled ? 'opacity-50 pointer-events-none' : ''}`}>
+        <div className={`grid grid-cols-2 gap-1.5 ${disabled ? 'opacity-50 pointer-events-none' : ''}`}>
           {PRESETS.map((preset) => {
             const isActive = activePreset === preset.id;
             return (
@@ -222,7 +223,7 @@ export function Sidebar({
                 type="button"
                 onClick={() => onApplyPreset(preset.id)}
                 title={preset.tagline}
-                className={`relative overflow-hidden rounded-lg px-2 py-2 text-left border transition-all cursor-pointer ${
+                className={`relative overflow-hidden rounded-lg px-2.5 py-2 text-left border transition-all cursor-pointer ${
                   isActive
                     ? 'bg-zinc-800/90 border-violet-500/70 shadow-[0_0_16px_rgba(139,92,246,0.22)]'
                     : 'bg-zinc-900/70 border-zinc-800 hover:border-zinc-700 hover:bg-zinc-800/60'
@@ -231,7 +232,7 @@ export function Sidebar({
                 <div
                   className={`h-1 w-full rounded-full bg-gradient-to-r ${preset.accent} mb-1.5 opacity-90`}
                 />
-                <div className="text-[10.5px] font-semibold tracking-tight text-zinc-100 leading-tight whitespace-nowrap truncate">
+                <div className="text-[11px] font-semibold tracking-tight text-zinc-100 leading-tight whitespace-nowrap truncate">
                   {preset.name}
                 </div>
               </button>
@@ -251,6 +252,40 @@ export function Sidebar({
             defaultOpen
           >
             <div className={`space-y-3.5 ${disabled ? 'opacity-50 pointer-events-none' : ''}`}>
+              {/* Simulation Mode Switcher (Classic Escape vs Hyper-Rings Shredder) */}
+              <div className="space-y-1.5">
+                <div className="flex items-center justify-between text-xs">
+                  <span className="text-zinc-300 font-medium">Simulation Mode</span>
+                  <span className="font-mono text-[10.5px] text-cyan-300/90">
+                    {config.simulationMode === 'hyper-rings' ? 'Shredder' : 'Classic'}
+                  </span>
+                </div>
+                <div className="grid grid-cols-2 gap-1 p-1 rounded-lg bg-zinc-900 border border-zinc-800">
+                  {(
+                    [
+                      { id: 'classic', label: 'Classic Escape' },
+                      { id: 'hyper-rings', label: 'Hyper-Rings' },
+                    ] as { id: SimulationMode; label: string }[]
+                  ).map((mode) => {
+                    const active = config.simulationMode === mode.id;
+                    return (
+                      <button
+                        key={mode.id}
+                        type="button"
+                        onClick={() => onUpdateConfig('simulationMode', mode.id)}
+                        className={`py-1.5 px-2 rounded-md text-[11px] font-semibold transition-all cursor-pointer whitespace-nowrap ${
+                          active
+                            ? 'bg-gradient-to-r from-violet-600 to-cyan-600 text-white shadow-sm'
+                            : 'text-zinc-400 hover:text-zinc-200 hover:bg-zinc-800/80'
+                        }`}
+                      >
+                        {mode.label}
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+
               <div className="space-y-1.5">
                 <div className="flex items-center justify-between text-xs">
                   <span className="text-zinc-300 font-medium">Ball Count</span>
@@ -291,9 +326,9 @@ export function Sidebar({
               <SliderControl
                 label="Ring Count"
                 value={config.ringCount}
-                min={3}
-                max={30}
-                step={1}
+                min={config.simulationMode === 'hyper-rings' ? 50 : 3}
+                max={config.simulationMode === 'hyper-rings' ? 500 : 30}
+                step={config.simulationMode === 'hyper-rings' ? 10 : 1}
                 displayValue={`${config.ringCount}`}
                 onChange={(v) => onUpdateConfig('ringCount', v)}
               />

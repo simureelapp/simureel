@@ -184,9 +184,9 @@ export class CanvasRenderer {
       this.drawStudioGrid(ctx);
     }
 
-    // 3.5 Giant semi-transparent Center Countdown behind rings & balls
+    // 3.5 Giant Center Countdown behind rings & balls
     if (config.showCenterCounter && !engine.escapedAll) {
-      this.drawCenterCounter(ctx, engine);
+      this.drawCenterCounter(ctx, engine, config);
     }
 
     // Apply subtle impact screen shake to the simulation layer only (keep text crisp)
@@ -205,16 +205,16 @@ export class CanvasRenderer {
     this.drawRings(ctx, engine, config);
 
     // 6. Particles (impact sparks, shattered ring shards, confetti)
-    this.drawParticles(ctx, engine);
+    this.drawParticles(ctx, engine, config);
 
-    // 7. All balls' glowing motion trails (drawn below balls so balls stay crisp on top)
+    // 7. All balls' glowing motion trails (projected through cameraScale)
     for (const ball of engine.balls) {
-      this.drawBallTrail(ctx, ball, config);
+      this.drawBallTrail(ctx, ball, engine.cameraScale, config);
     }
 
-    // 8. All balls (Solid Neon, Emoji/Flag, or Circularly Clipped Custom Image)
+    // 8. All balls (projected through cameraScale)
     for (const ball of engine.balls) {
-      this.drawBall(ctx, ball, config);
+      this.drawBall(ctx, ball, engine.cameraScale, config);
     }
 
     ctx.restore(); // end shake layer
@@ -274,15 +274,20 @@ export class CanvasRenderer {
 
   private drawShockwaves(ctx: CanvasRenderingContext2D, engine: PhysicsEngine): void {
     if (engine.shockwaves.length === 0) return;
+    const scale = engine.cameraScale;
     ctx.save();
     for (const sw of engine.shockwaves) {
+      const screenR = sw.radius * scale;
+      if (screenR > 1250 || screenR < 1) continue;
+      const sx = CENTER_X + (sw.x - CENTER_X) * scale;
+      const sy = CENTER_Y + (sw.y - CENTER_Y) * scale;
       ctx.globalAlpha = Math.max(0, sw.alpha);
       ctx.strokeStyle = sw.color;
       ctx.lineWidth = sw.lineWidth;
       ctx.shadowColor = sw.color;
-      ctx.shadowBlur = 24;
+      ctx.shadowBlur = 20;
       ctx.beginPath();
-      ctx.arc(sw.x, sw.y, sw.radius, 0, Math.PI * 2);
+      ctx.arc(sx, sy, screenR, 0, Math.PI * 2);
       ctx.stroke();
     }
     ctx.restore();
@@ -293,6 +298,54 @@ export class CanvasRenderer {
     engine: PhysicsEngine,
     config: SimulationConfig
   ): void {
+    // Hyper-Rings Infinite-Tunnel Zoom Renderer with strict viewport culling (< 1200px screen radius)
+    if (config.simulationMode === 'hyper-rings') {
+      const scale = engine.cameraScale;
+      ctx.save();
+      ctx.lineCap = 'round';
+      ctx.shadowBlur = 0;
+
+      const total = engine.rings.length;
+      for (let i = engine.activeRingIndex; i < total; i++) {
+        const ring = engine.rings[i];
+        if (ring.broken) continue;
+
+        const screenR = ring.radius * scale;
+        // Strict viewport culling for locked 60 FPS even with 500 rings
+        if (screenR > 1200) break;
+        if (screenR < 4) continue;
+
+        const isActive = i === engine.activeRingIndex;
+        const halfGap = ring.gapAngle * 0.5;
+        const startAngle = ring.angle + halfGap;
+        const endAngle = ring.angle + Math.PI * 2 - halfGap;
+
+        // Crisp separated neon strokes (2.2px-4.2px screen width) with clear dark gaps between CD tracks
+        const baseWidth = Math.max(2.2, Math.min(4.2, ring.thickness * scale));
+        const depthFade = screenR > 760 ? Math.max(0.32, 1 - (screenR - 760) / 520) : 1;
+
+        ctx.globalAlpha = (isActive ? 1 : 0.88) * depthFade;
+        ctx.strokeStyle = ring.color;
+        ctx.lineWidth = isActive ? baseWidth + 1.2 + ring.flash * 2.5 : baseWidth;
+        ctx.beginPath();
+        ctx.arc(CENTER_X, CENTER_Y, screenR, startAngle, endAngle, false);
+        ctx.stroke();
+
+        // Crisp bright inner sheen on the active innermost ring & bounce flash
+        if (isActive) {
+          ctx.globalAlpha = 0.32 + ring.flash * 0.65;
+          ctx.strokeStyle = '#ffffff';
+          ctx.lineWidth = Math.max(1.5, baseWidth * 0.36);
+          ctx.beginPath();
+          ctx.arc(CENTER_X, CENTER_Y, screenR, startAngle, endAngle, false);
+          ctx.stroke();
+        }
+      }
+
+      ctx.restore();
+      return;
+    }
+
     ctx.save();
     ctx.lineCap = 'round';
 
@@ -334,11 +387,45 @@ export class CanvasRenderer {
     ctx.restore();
   }
 
-  private drawParticles(ctx: CanvasRenderingContext2D, engine: PhysicsEngine): void {
+  private drawParticles(
+    ctx: CanvasRenderingContext2D,
+    engine: PhysicsEngine,
+    config: SimulationConfig
+  ): void {
     if (engine.particles.length === 0) return;
+    const isHyper = config.simulationMode === 'hyper-rings';
+    const scale = engine.cameraScale;
     ctx.save();
 
+    if (isHyper && !engine.escapedAll) {
+      // Zero-shadow fast screen-projected spark batch for locked 60fps shredding
+      ctx.shadowBlur = 0;
+      for (const p of engine.particles) {
+        const sx = CENTER_X + (p.x - CENTER_X) * scale;
+        const sy = CENTER_Y + (p.y - CENTER_Y) * scale;
+        if (sx < -60 || sx > CANVAS_WIDTH + 60 || sy < -60 || sy > CANVAS_HEIGHT + 60) {
+          continue;
+        }
+        const sr = Math.max(1.2, Math.min(10, p.size * scale)) * (0.45 + 0.55 * p.alpha);
+        ctx.globalAlpha = Math.max(0, Math.min(1, p.alpha));
+        ctx.fillStyle = p.color;
+        ctx.beginPath();
+        ctx.arc(sx, sy, sr, 0, Math.PI * 2);
+        ctx.fill();
+      }
+      ctx.restore();
+      return;
+    }
+
     for (const p of engine.particles) {
+      const sx = CENTER_X + (p.x - CENTER_X) * scale;
+      const sy = CENTER_Y + (p.y - CENTER_Y) * scale;
+      if (sx < -80 || sx > CANVAS_WIDTH + 80 || sy < -80 || sy > CANVAS_HEIGHT + 80) {
+        continue;
+      }
+      const sSize = Math.max(1.5, Math.min(18, p.size * scale));
+      const sLength = Math.max(4, Math.min(36, p.length * scale));
+
       ctx.save();
       ctx.globalAlpha = Math.max(0, Math.min(1, p.alpha));
       ctx.fillStyle = p.color;
@@ -347,21 +434,21 @@ export class CanvasRenderer {
       ctx.shadowBlur = p.kind === 'shard' ? 14 : 10;
 
       if (p.kind === 'shard') {
-        ctx.translate(p.x, p.y);
+        ctx.translate(sx, sy);
         ctx.rotate(p.rotation);
-        ctx.lineWidth = p.size;
+        ctx.lineWidth = sSize;
         ctx.lineCap = 'round';
         ctx.beginPath();
-        ctx.moveTo(-p.length * 0.5, 0);
-        ctx.lineTo(p.length * 0.5, 0);
+        ctx.moveTo(-sLength * 0.5, 0);
+        ctx.lineTo(sLength * 0.5, 0);
         ctx.stroke();
       } else if (p.kind === 'confetti') {
-        ctx.translate(p.x, p.y);
+        ctx.translate(sx, sy);
         ctx.rotate(p.rotation);
-        ctx.fillRect(-p.length * 0.5, -p.size * 0.45, p.length, p.size * 0.9);
+        ctx.fillRect(-sLength * 0.5, -sSize * 0.45, sLength, sSize * 0.9);
       } else {
         ctx.beginPath();
-        ctx.arc(p.x, p.y, p.size * (0.45 + 0.55 * p.alpha), 0, Math.PI * 2);
+        ctx.arc(sx, sy, sSize * (0.45 + 0.55 * p.alpha), 0, Math.PI * 2);
         ctx.fill();
       }
       ctx.restore();
@@ -373,6 +460,7 @@ export class CanvasRenderer {
   private drawBallTrail(
     ctx: CanvasRenderingContext2D,
     ball: Ball,
+    cameraScale: number,
     config: SimulationConfig
   ): void {
     const trail = ball.trail;
@@ -387,14 +475,21 @@ export class CanvasRenderer {
       const curr = trail[i];
       const t = i / (len - 1);
       const alpha = t * t * 0.56;
-      const width = curr.radius * 2 * (0.22 + t * 0.66);
+      const screenRadius = Math.max(8, curr.radius * cameraScale);
+      const width = screenRadius * 2 * (0.22 + t * 0.66);
 
       ctx.globalAlpha = alpha;
       ctx.strokeStyle = ball.color;
       ctx.lineWidth = width;
       ctx.beginPath();
-      ctx.moveTo(prev.x, prev.y);
-      ctx.lineTo(curr.x, curr.y);
+      ctx.moveTo(
+        CENTER_X + (prev.x - CENTER_X) * cameraScale,
+        CENTER_Y + (prev.y - CENTER_Y) * cameraScale
+      );
+      ctx.lineTo(
+        CENTER_X + (curr.x - CENTER_X) * cameraScale,
+        CENTER_Y + (curr.y - CENTER_Y) * cameraScale
+      );
       ctx.stroke();
     }
     ctx.restore();
@@ -403,30 +498,31 @@ export class CanvasRenderer {
   private drawBall(
     ctx: CanvasRenderingContext2D,
     ball: Ball,
+    cameraScale: number,
     config: SimulationConfig
   ): void {
     const glowFactor = config.ballGlow / 100;
     const accentColor = ball.color;
 
+    // Project ball into crisp screen space with a guaranteed minimum visible radius
+    const sx = CENTER_X + (ball.x - CENTER_X) * cameraScale;
+    const sy = CENTER_Y + (ball.y - CENTER_Y) * cameraScale;
+    const sr = Math.max(10, Math.min(82, ball.radius * cameraScale));
+    const screenBall: Ball =
+      cameraScale === 1 ? ball : { ...ball, x: sx, y: sy, radius: sr };
+
     ctx.save();
 
     // Outer ambient glow halo matching the ball's assigned neon color
     if (glowFactor > 0.02) {
-      const haloRadius = ball.radius * (2.15 + glowFactor * 1.85);
-      const halo = ctx.createRadialGradient(
-        ball.x,
-        ball.y,
-        ball.radius * 0.35,
-        ball.x,
-        ball.y,
-        haloRadius
-      );
+      const haloRadius = sr * (2.15 + glowFactor * 1.85);
+      const halo = ctx.createRadialGradient(sx, sy, sr * 0.35, sx, sy, haloRadius);
       halo.addColorStop(0, accentColor);
       halo.addColorStop(1, 'rgba(0, 0, 0, 0)');
       ctx.globalAlpha = 0.24 + glowFactor * 0.34 + ball.hitFlash * 0.2;
       ctx.fillStyle = halo;
       ctx.beginPath();
-      ctx.arc(ball.x, ball.y, haloRadius, 0, Math.PI * 2);
+      ctx.arc(sx, sy, haloRadius, 0, Math.PI * 2);
       ctx.fill();
     }
 
@@ -435,14 +531,14 @@ export class CanvasRenderer {
     if (ball.skinType === 'image' && ball.imageDataUrl) {
       const img = this.getCachedImage(ball.imageDataUrl);
       if (img) {
-        this.drawImageBall(ctx, ball, img, glowFactor);
+        this.drawImageBall(ctx, screenBall, img, glowFactor);
         ctx.restore();
         return;
       }
     }
 
     if (ball.skinType === 'emoji' && ball.emoji.trim().length > 0) {
-      this.drawEmojiBall(ctx, ball, glowFactor);
+      this.drawEmojiBall(ctx, screenBall, glowFactor);
       ctx.restore();
       return;
     }
@@ -452,12 +548,12 @@ export class CanvasRenderer {
     ctx.shadowBlur = glowFactor * 40 + ball.hitFlash * 18;
 
     const sphereGrad = ctx.createRadialGradient(
-      ball.x - ball.radius * 0.32,
-      ball.y - ball.radius * 0.32,
-      ball.radius * 0.1,
-      ball.x,
-      ball.y,
-      ball.radius
+      sx - sr * 0.32,
+      sy - sr * 0.32,
+      sr * 0.1,
+      sx,
+      sy,
+      sr
     );
     sphereGrad.addColorStop(0, '#ffffff');
     sphereGrad.addColorStop(0.42, accentColor);
@@ -465,15 +561,15 @@ export class CanvasRenderer {
 
     ctx.fillStyle = sphereGrad;
     ctx.beginPath();
-    ctx.arc(ball.x, ball.y, ball.radius, 0, Math.PI * 2);
+    ctx.arc(sx, sy, sr, 0, Math.PI * 2);
     ctx.fill();
 
     // Crisp specular white rim
     ctx.shadowBlur = 0;
     ctx.strokeStyle = 'rgba(255, 255, 255, 0.88)';
-    ctx.lineWidth = Math.max(2, ball.radius * 0.09);
+    ctx.lineWidth = Math.max(2, sr * 0.09);
     ctx.beginPath();
-    ctx.arc(ball.x, ball.y, ball.radius - 1, 0, Math.PI * 2);
+    ctx.arc(sx, sy, sr - 1, 0, Math.PI * 2);
     ctx.stroke();
 
     ctx.restore();
@@ -579,14 +675,40 @@ export class CanvasRenderer {
     ctx.restore();
   }
 
-  private drawCenterCounter(ctx: CanvasRenderingContext2D, engine: PhysicsEngine): void {
+  private drawCenterCounter(
+    ctx: CanvasRenderingContext2D,
+    engine: PhysicsEngine,
+    config: SimulationConfig
+  ): void {
     const display = String(Math.max(0, Math.round(engine.counterValue)));
     const digits = display.length;
+    const pop = engine.counterPop;
+
+    if (config.simulationMode === 'hyper-rings') {
+      // Crisp bold screen-space counter dead-center inside the ~225px hollow inner arena
+      const baseSize = digits <= 2 ? 176 : digits === 3 ? 142 : digits === 4 ? 112 : 88;
+      const scale = 1 + pop * 0.12;
+      const activeRing = engine.rings[engine.activeRingIndex];
+
+      ctx.save();
+      ctx.translate(CENTER_X, CENTER_Y);
+      ctx.scale(scale, scale);
+
+      ctx.font = `800 ${baseSize}px "Space Grotesk", "Inter", system-ui, sans-serif`;
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.shadowColor = activeRing ? activeRing.glowColor : 'rgba(56, 189, 248, 0.55)';
+      ctx.shadowBlur = 20 + pop * 20;
+      ctx.fillStyle = `rgba(255, 255, 255, ${(0.24 + pop * 0.22).toFixed(3)})`;
+      ctx.fillText(display, 0, 6);
+      ctx.restore();
+      return;
+    }
+
     const baseSize =
       digits <= 2 ? 270 : digits === 3 ? 215 : digits === 4 ? 172 : 142;
 
     // Smooth ease-out scale pop whenever the number decrements
-    const pop = engine.counterPop;
     const scale = 1 + pop * 0.16;
     const alpha = 0.15 + pop * 0.11;
 

@@ -181,6 +181,9 @@ export function App() {
       onShatter: (event) => {
         audio.playShatter(event);
       },
+      onOutroFadeStart: (fadeDuration) => {
+        audio.startMusicFadeOut(fadeDuration);
+      },
       onEscapeHoldComplete: () => {
         if (isRecordingRef.current) {
           void stopRecordingAndDownload();
@@ -285,6 +288,20 @@ export function App() {
 
       setConfig((prev) => {
         const next = { ...prev, [key]: value };
+
+        // Smart defaults when switching between Classic Escape and Hyper-Rings Shredder
+        if (key === 'simulationMode') {
+          if (value === 'hyper-rings') {
+            if (next.ringCount < 50) next.ringCount = 300;
+            next.gapSize = 48;
+            next.showCenterCounter = true;
+            next.centerCounterMode = 'remaining-rings';
+          } else {
+            if (next.ringCount > 30) next.ringCount = 12;
+            next.gapSize = 54;
+          }
+        }
+
         configRef.current = next;
         const engine = engineRef.current;
         const audio = audioRef.current;
@@ -294,7 +311,12 @@ export function App() {
         }
 
         if (engine) {
-          if (key === 'ringCount' || key === 'seed' || key === 'ballCount') {
+          if (
+            key === 'simulationMode' ||
+            key === 'ringCount' ||
+            key === 'seed' ||
+            key === 'ballCount'
+          ) {
             engine.reset(next);
             audio?.resetSequence();
             if (next.audioMode === 'music' && isPlayingRef.current) {

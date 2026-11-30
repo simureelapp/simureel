@@ -9,7 +9,13 @@ export type ScaleType =
   | 'lofi-chill'
   | 'cyberpunk-synth';
 
-export type PresetId = 'classic-viral' | 'hypnotic-slow' | 'chaos-speedrun';
+export type PresetId =
+  | 'classic-viral'
+  | 'hypnotic-slow'
+  | 'chaos-speedrun'
+  | 'hyper-rings-300';
+
+export type SimulationMode = 'classic' | 'hyper-rings';
 
 export type BallSkinType = 'solid' | 'emoji' | 'image';
 
@@ -33,6 +39,7 @@ export interface BallSkinConfig {
 
 export interface SimulationConfig {
   // Simulation Physics
+  simulationMode: SimulationMode;
   ringCount: number;
   rotationSpeed: number;
   gapSize: number; // degrees
@@ -87,6 +94,7 @@ export interface PresetDefinition {
 
 export const HOOK_TEXT_PRESETS: string[] = [
   'Will it destroy {rings} rings?',
+  'Can it shred {rings} rings? 🔊',
   'Who escapes first?',
   'Pick your color 👇',
   'Wait for the end...',
@@ -153,6 +161,7 @@ export const DEFAULT_BALL_SKINS: BallSkinConfig[] = [
 ];
 
 export const DEFAULT_CONFIG: SimulationConfig = {
+  simulationMode: 'classic',
   ringCount: 12,
   rotationSpeed: 1.0,
   gapSize: 54,
@@ -201,6 +210,7 @@ export const PRESETS: PresetDefinition[] = [
     tagline: 'Balanced rainbow rings & punchy bounces',
     accent: 'from-cyan-400 via-violet-500 to-fuchsia-500',
     config: {
+      simulationMode: 'classic',
       ringCount: 12,
       rotationSpeed: 1.0,
       gapSize: 54,
@@ -225,6 +235,7 @@ export const PRESETS: PresetDefinition[] = [
     tagline: 'Dreamy lo-fi drift with glowing trails',
     accent: 'from-amber-400 via-rose-500 to-purple-500',
     config: {
+      simulationMode: 'classic',
       ringCount: 15,
       rotationSpeed: 0.55,
       gapSize: 46,
@@ -249,6 +260,7 @@ export const PRESETS: PresetDefinition[] = [
     tagline: '20 neon rings, hyper gravity & synth',
     accent: 'from-cyan-400 via-fuchsia-500 to-rose-500',
     config: {
+      simulationMode: 'classic',
       ringCount: 20,
       rotationSpeed: 1.95,
       gapSize: 64,
@@ -265,6 +277,33 @@ export const PRESETS: PresetDefinition[] = [
       showGrid: true,
       scale: 'cyberpunk-synth',
       hookText: 'Can it break all {rings} rings?!',
+    },
+  },
+  {
+    id: 'hyper-rings-300',
+    name: 'Hyper-Rings 300',
+    tagline: '300 razor-thin neon rings shredded in rapid bursts',
+    accent: 'from-emerald-400 via-cyan-400 to-fuchsia-500',
+    config: {
+      simulationMode: 'hyper-rings',
+      ringCount: 300,
+      rotationSpeed: 1.0,
+      gapSize: 48,
+      gravity: 1220,
+      bounciness: 1.01,
+      ballSize: 20,
+      growOnBounce: false,
+      growthPerBounce: 0.35,
+      speedUpOnBounce: true,
+      colorTheme: 'rainbow',
+      ballGlow: 78,
+      trailLength: 30,
+      backgroundColor: '#05050a',
+      showGrid: true,
+      scale: 'c-major-pentatonic',
+      showCenterCounter: true,
+      centerCounterMode: 'remaining-rings',
+      hookText: 'Can it shred {rings} rings? 🔊',
     },
   },
 ];
@@ -301,11 +340,26 @@ function sampleStops(stops: [number, number, number][], t: number): [number, num
   return [lerp(a[0], b[0], localT), lerp(a[1], b[1], localT), lerp(a[2], b[2], localT)];
 }
 
-export function getRingColor(theme: ColorTheme, index: number, total: number): RingColor {
-  const t = total <= 1 ? 0 : index / (total - 1);
+export function getRingColor(
+  theme: ColorTheme,
+  index: number,
+  total: number,
+  cyclic = false
+): RingColor {
+  // In Hyper-Rings mode, cycle smoothly across ~40 rings so visible ~25-33 rings show rich multi-color depth
+  let t: number;
+  if (cyclic) {
+    const halfPeriod = 36;
+    const cyclePos = (index % (halfPeriod * 2)) / halfPeriod;
+    t = cyclePos <= 1 ? cyclePos : 2 - cyclePos;
+  } else {
+    t = total <= 1 ? 0 : index / (total - 1);
+  }
 
   if (theme === 'rainbow') {
-    const hue = (190 + t * 320) % 360;
+    const hue = cyclic
+      ? (190 + index * 9) % 360
+      : (190 + t * 320) % 360;
     return {
       stroke: `hsl(${hue.toFixed(1)}, 96%, 62%)`,
       glow: `hsla(${hue.toFixed(1)}, 100%, 58%, 0.85)`,
