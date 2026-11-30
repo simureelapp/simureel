@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { Analytics } from '@vercel/analytics/react';
 import { PreviewStage } from './components/PreviewStage';
 import { ProModal } from './components/ProModal';
 import { Sidebar } from './components/Sidebar';
@@ -647,6 +648,7 @@ export function App() {
         onClose={() => setProModalOpen(false)}
         onActivated={handleProActivated}
       />
+      <Analytics />
     </div>
   );
 }
