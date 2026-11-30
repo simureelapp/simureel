@@ -1,0 +1,656 @@
+import type {
+  AudioMode,
+  FilterTriggerMode,
+  LoadedMusicTrack,
+  ScaleType,
+} from '../types/simulation';
+import type { BounceEvent, ShatterEvent } from './physics';
+
+// MIDI note arrays spanning multiple octaves for rich ascending progressions
+const SCALES: Record<ScaleType, number[]> = {
+  'c-major-pentatonic': [60, 62, 64, 67, 69, 72, 74, 76, 79, 81, 84, 86, 88],
+  'minor-pentatonic': [57, 60, 62, 64, 67, 69, 72, 74, 76, 79, 81, 84],
+  'lofi-chill': [53, 57, 60, 64, 67, 69, 71, 72, 76, 79, 81, 84],
+  'cyberpunk-synth': [50, 51, 55, 57, 58, 62, 63, 67, 69, 70, 74, 75, 79],
+};
+
+function midiToFreq(midi: number): number {
+  return 440 * Math.pow(2, (midi - 69) / 12);
+}
+
+export interface AudioEngineConfig {
+  audioMode: AudioMode;
+  scale: ScaleType;
+  volume: number;
+  muted: boolean;
+  musicStartOffset: number;
+  muffleFilterEnabled: boolean;
+  baseMuffleFreq: number;
+  clarityBurstDuration: number;
+  filterTriggerMode: FilterTriggerMode;
+  keepMusicSfx: boolean;
+}
+
+const CLEAR_FREQUENCY_HZ = 20000;
+const MUFFLED_GAIN = 0.84;
+const CLEAR_BURST_GAIN = 1.05;
+const BYPASS_GAIN = 0.94;
+
+export class AudioEngine {
+  private ctx: AudioContext | null = null;
+  private masterGain: GainNode | null = null;
+  private dryGain: GainNode | null = null;
+  private reverbSend: GainNode | null = null;
+  private compressor: DynamicsCompressorNode | null = null;
+  private mediaStreamDest: MediaStreamAudioDestinationNode | null = null;
+  private noiseBuffer: AudioBuffer | null = null;
+  private keepAliveOsc: OscillatorNode | null = null;
+
+  // Custom Music Reactive Pipeline
+  private musicFilter: BiquadFilterNode | null = null;
+  private musicGain: GainNode | null = null;
+  private musicBuffer: AudioBuffer | null = null;
+  private musicSource: AudioBufferSourceNode | null = null;
+  private musicTrackInfo: LoadedMusicTrack | null = null;
+  private musicIsPlaying = false;
+  private musicStartedAtCtxTime = 0;
+  private musicOffsetAtStart = 0;
+  private musicPausedPosition: number | null = null;
+
+  // Live config
+  private audioMode: AudioMode = 'synth';
+  private scale: ScaleType = 'c-major-pentatonic';
+  private volume = 0.75;
+  private muted = false;
+  private musicStartOffset = 0;
+  private muffleFilterEnabled = true;
+  private baseMuffleFreq = 380;
+  private clarityBurstDuration = 0.45;
+  private filterTriggerMode: FilterTriggerMode = 'shatter';
+  private keepMusicSfx = false;
+  private noteStep = 0;
+
+  public setConfig(cfg: AudioEngineConfig): void {
+    const prevMode = this.audioMode;
+    const prevMuffleEnabled = this.muffleFilterEnabled;
+    const prevBaseFreq = this.baseMuffleFreq;
+
+    this.audioMode = cfg.audioMode;
+    this.scale = cfg.scale;
+    this.volume = Math.max(0, Math.min(1, cfg.volume));
+    this.muted = cfg.muted;
+    this.musicStartOffset = Math.max(0, cfg.musicStartOffset);
+    this.muffleFilterEnabled = cfg.muffleFilterEnabled;
+    this.baseMuffleFreq = Math.max(150, Math.min(1000, cfg.baseMuffleFreq));
+    this.clarityBurstDuration = Math.max(0.15, Math.min(1.5, cfg.clarityBurstDuration));
+    this.filterTriggerMode = cfg.filterTriggerMode;
+    this.keepMusicSfx = cfg.keepMusicSfx;
+
+    this.applyMasterGain();
+
+    if (prevMode === 'music' && this.audioMode !== 'music') {
+      this.stopMusic();
+    }
+
+    if (
+      this.ctx &&
+      this.musicFilter &&
+      this.musicGain &&
+      (prevMuffleEnabled !== this.muffleFilterEnabled || prevBaseFreq !== this.baseMuffleFreq)
+    ) {
+      const now = this.ctx.currentTime;
+      const targetFreq = this.muffleFilterEnabled ? this.baseMuffleFreq : CLEAR_FREQUENCY_HZ;
+      const targetGain = this.muffleFilterEnabled ? MUFFLED_GAIN : BYPASS_GAIN;
+      this.musicFilter.frequency.cancelScheduledValues(now);
+      this.musicFilter.frequency.setTargetAtTime(targetFreq, now, 0.04);
+      this.musicGain.gain.cancelScheduledValues(now);
+      this.musicGain.gain.setTargetAtTime(targetGain, now, 0.04);
+    }
+  }
+
+  public resetSequence(): void {
+    this.noteStep = 0;
+  }
+
+  public hasLoadedMusic(): boolean {
+    return this.musicBuffer !== null;
+  }
+
+  public getLoadedMusicTrack(): LoadedMusicTrack | null {
+    return this.musicTrackInfo;
+  }
+
+  public async ensureReady(): Promise<void> {
+    if (!this.ctx) {
+      this.initContext();
+    }
+    if (this.ctx && this.ctx.state === 'suspended') {
+      try {
+        await this.ctx.resume();
+      } catch {
+        // Ignore resume rejection if invoked without user gesture
+      }
+    }
+  }
+
+  public getMediaStream(): MediaStream | null {
+    if (!this.ctx) {
+      this.initContext();
+    }
+    return this.mediaStreamDest?.stream ?? null;
+  }
+
+  public async loadAudioFile(file: File): Promise<LoadedMusicTrack> {
+    await this.ensureReady();
+    if (!this.ctx) {
+      throw new Error('Web Audio API is unavailable in this browser.');
+    }
+
+    const arrayBuffer = await file.arrayBuffer();
+    const decoded = await this.ctx.decodeAudioData(arrayBuffer);
+
+    this.stopMusic();
+    this.musicBuffer = decoded;
+    this.musicTrackInfo = {
+      name: file.name,
+      duration: decoded.duration,
+    };
+    this.musicPausedPosition = null;
+    return this.musicTrackInfo;
+  }
+
+  public clearMusicTrack(): void {
+    this.stopMusic();
+    this.musicBuffer = null;
+    this.musicTrackInfo = null;
+    this.musicPausedPosition = null;
+  }
+
+  public startMusic(explicitOffset?: number): void {
+    this.stopMusicSourceOnly();
+
+    if (this.audioMode !== 'music' || !this.musicBuffer || !this.ctx || !this.musicFilter || !this.musicGain) {
+      return;
+    }
+
+    if (this.ctx.state === 'suspended') {
+      void this.ctx.resume();
+    }
+
+    const duration = this.musicBuffer.duration;
+    if (duration <= 0.05) return;
+
+    const maxOffset = Math.max(0, duration - 0.1);
+    let rawOffset: number;
+    if (explicitOffset !== undefined) {
+      rawOffset = explicitOffset;
+      this.musicPausedPosition = null;
+    } else if (this.musicPausedPosition !== null) {
+      rawOffset = this.musicPausedPosition;
+      this.musicPausedPosition = null;
+    } else {
+      rawOffset = this.musicStartOffset;
+    }
+
+    const safeOffset = Math.max(0, Math.min(maxOffset, rawOffset));
+    const loopStart = Math.max(0, Math.min(maxOffset, this.musicStartOffset));
+
+    const source = this.ctx.createBufferSource();
+    source.buffer = this.musicBuffer;
+    source.loop = true;
+    source.loopStart = loopStart;
+    source.loopEnd = duration;
+    source.connect(this.musicFilter);
+
+    const now = this.ctx.currentTime;
+    const restFreq = this.muffleFilterEnabled ? this.baseMuffleFreq : CLEAR_FREQUENCY_HZ;
+    const restGain = this.muffleFilterEnabled ? MUFFLED_GAIN : BYPASS_GAIN;
+
+    this.musicFilter.frequency.cancelScheduledValues(now);
+    this.musicFilter.frequency.setValueAtTime(restFreq, now);
+    this.musicGain.gain.cancelScheduledValues(now);
+    this.musicGain.gain.setValueAtTime(restGain, now);
+
+    source.start(now, safeOffset);
+
+    this.musicSource = source;
+    this.musicIsPlaying = true;
+    this.musicStartedAtCtxTime = now;
+    this.musicOffsetAtStart = safeOffset;
+  }
+
+  public restartMusicFromOffset(offsetSeconds?: number): void {
+    this.musicPausedPosition = null;
+    this.startMusic(offsetSeconds ?? this.musicStartOffset);
+  }
+
+  public pauseMusic(): void {
+    if (this.musicIsPlaying && this.ctx && this.musicBuffer) {
+      const elapsed = Math.max(0, this.ctx.currentTime - this.musicStartedAtCtxTime);
+      const duration = this.musicBuffer.duration;
+      const loopStart = Math.max(0, Math.min(duration - 0.1, this.musicStartOffset));
+      const loopLen = Math.max(0.1, duration - loopStart);
+      const pos = this.musicOffsetAtStart + elapsed;
+      if (pos >= duration) {
+        this.musicPausedPosition = loopStart + ((pos - loopStart) % loopLen);
+      } else {
+        this.musicPausedPosition = pos;
+      }
+    }
+    this.stopMusicSourceOnly();
+  }
+
+  public stopMusic(): void {
+    this.musicPausedPosition = null;
+    this.stopMusicSourceOnly();
+  }
+
+  public triggerClarityBurst(holdForever = false): void {
+    if (
+      !this.ctx ||
+      this.ctx.state !== 'running' ||
+      !this.musicFilter ||
+      !this.musicGain ||
+      !this.muffleFilterEnabled
+    ) {
+      return;
+    }
+
+    const now = this.ctx.currentTime;
+    const freqParam = this.musicFilter.frequency;
+    const gainParam = this.musicGain.gain;
+
+    freqParam.cancelScheduledValues(now);
+    gainParam.cancelScheduledValues(now);
+
+    const currentFreq = Math.max(100, Math.min(CLEAR_FREQUENCY_HZ, freqParam.value || this.baseMuffleFreq));
+    const currentGain = Math.max(0.01, gainParam.value || MUFFLED_GAIN);
+
+    freqParam.setValueAtTime(currentFreq, now);
+    gainParam.setValueAtTime(currentGain, now);
+
+    // Crisp fast ramp to crystal-clear 20 kHz + slight punchy volume boost
+    const attackEnd = now + 0.028;
+    freqParam.exponentialRampToValueAtTime(CLEAR_FREQUENCY_HZ, attackEnd);
+    gainParam.linearRampToValueAtTime(CLEAR_BURST_GAIN, attackEnd);
+
+    if (holdForever) {
+      // Final ring escape: stay crystal clear throughout the 1.5s celebration!
+      return;
+    }
+
+    // Hold full clarity briefly, then smoothly decay back into the muffled frequency
+    const holdTime = Math.min(0.14, this.clarityBurstDuration * 0.28);
+    const holdEnd = attackEnd + holdTime;
+    const decayEnd = attackEnd + this.clarityBurstDuration;
+
+    freqParam.setValueAtTime(CLEAR_FREQUENCY_HZ, holdEnd);
+    freqParam.exponentialRampToValueAtTime(Math.max(120, this.baseMuffleFreq), decayEnd);
+    gainParam.setValueAtTime(CLEAR_BURST_GAIN, holdEnd);
+    gainParam.linearRampToValueAtTime(MUFFLED_GAIN, decayEnd);
+  }
+
+  private stopMusicSourceOnly(): void {
+    if (this.musicSource) {
+      try {
+        this.musicSource.onended = null;
+        this.musicSource.stop();
+        this.musicSource.disconnect();
+      } catch {
+        // Ignore if already stopped
+      }
+      this.musicSource = null;
+    }
+    this.musicIsPlaying = false;
+  }
+
+  private initContext(): void {
+    const AudioCtx =
+      window.AudioContext ||
+      (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
+    if (!AudioCtx) return;
+
+    const ctx = new AudioCtx();
+    this.ctx = ctx;
+
+    const compressor = ctx.createDynamicsCompressor();
+    compressor.threshold.value = -10;
+    compressor.knee.value = 18;
+    compressor.ratio.value = 6;
+    compressor.attack.value = 0.003;
+    compressor.release.value = 0.14;
+    this.compressor = compressor;
+
+    const masterGain = ctx.createGain();
+    masterGain.gain.value = this.muted ? 0 : this.volume;
+    this.masterGain = masterGain;
+
+    const dryGain = ctx.createGain();
+    dryGain.gain.value = 0.88;
+    this.dryGain = dryGain;
+
+    // Procedural stereo shimmer reverb for synth voices
+    const reverbSend = ctx.createGain();
+    reverbSend.gain.value = 0.28;
+    this.reverbSend = reverbSend;
+
+    const convolver = ctx.createConvolver();
+    convolver.buffer = this.createReverbImpulse(ctx, 1.35, 2.8);
+
+    const wetFilter = ctx.createBiquadFilter();
+    wetFilter.type = 'lowpass';
+    wetFilter.frequency.value = 4200;
+
+    dryGain.connect(masterGain);
+    reverbSend.connect(convolver);
+    convolver.connect(wetFilter);
+    wetFilter.connect(masterGain);
+
+    // Custom Music Reactive Low-Pass Filter Bus -> masterGain -> compressor -> (speakers + MediaStreamDest)
+    const musicFilter = ctx.createBiquadFilter();
+    musicFilter.type = 'lowpass';
+    musicFilter.Q.value = 1.45;
+    musicFilter.frequency.value = this.muffleFilterEnabled
+      ? this.baseMuffleFreq
+      : CLEAR_FREQUENCY_HZ;
+    this.musicFilter = musicFilter;
+
+    const musicGain = ctx.createGain();
+    musicGain.gain.value = this.muffleFilterEnabled ? MUFFLED_GAIN : BYPASS_GAIN;
+    this.musicGain = musicGain;
+
+    musicFilter.connect(musicGain);
+    musicGain.connect(masterGain);
+
+    masterGain.connect(compressor);
+
+    // CRITICAL FOR EXPORT: Route unified audio bus to BOTH live speakers AND MediaStreamDestination
+    const mediaStreamDest = ctx.createMediaStreamDestination();
+    this.mediaStreamDest = mediaStreamDest;
+    compressor.connect(ctx.destination);
+    compressor.connect(mediaStreamDest);
+
+    // Silent keepalive so MediaRecorder always receives active audio frames
+    const keepAliveOsc = ctx.createOscillator();
+    const silentGain = ctx.createGain();
+    silentGain.gain.value = 0.00001;
+    keepAliveOsc.frequency.value = 20;
+    keepAliveOsc.connect(silentGain);
+    silentGain.connect(mediaStreamDest);
+    keepAliveOsc.start();
+    this.keepAliveOsc = keepAliveOsc;
+
+    this.noiseBuffer = this.createNoiseBuffer(ctx, 0.25);
+  }
+
+  private applyMasterGain(): void {
+    if (!this.ctx || !this.masterGain) return;
+    const target = this.muted ? 0 : this.volume;
+    this.masterGain.gain.setTargetAtTime(target, this.ctx.currentTime, 0.015);
+  }
+
+  private createReverbImpulse(ctx: AudioContext, duration: number, decay: number): AudioBuffer {
+    const length = Math.floor(ctx.sampleRate * duration);
+    const buffer = ctx.createBuffer(2, length, ctx.sampleRate);
+    for (let ch = 0; ch < 2; ch++) {
+      const data = buffer.getChannelData(ch);
+      for (let i = 0; i < length; i++) {
+        const env = Math.pow(1 - i / length, decay);
+        data[i] = (Math.random() * 2 - 1) * env;
+      }
+    }
+    return buffer;
+  }
+
+  private createNoiseBuffer(ctx: AudioContext, duration: number): AudioBuffer {
+    const length = Math.floor(ctx.sampleRate * duration);
+    const buffer = ctx.createBuffer(1, length, ctx.sampleRate);
+    const data = buffer.getChannelData(0);
+    for (let i = 0; i < length; i++) {
+      data[i] = Math.random() * 2 - 1;
+    }
+    return buffer;
+  }
+
+  private playSubtleImpactThud(pan: number, intensity: number, isShatter: boolean): void {
+    if (!this.ctx || this.ctx.state !== 'running' || !this.dryGain) return;
+    const now = this.ctx.currentTime;
+
+    const panner = this.ctx.createStereoPanner();
+    panner.pan.setValueAtTime(Math.max(-0.6, Math.min(0.6, pan)), now);
+    panner.connect(this.dryGain);
+
+    // Very soft, low-frequency subtle thud (zero high-pitched chimes or harsh pops)
+    const osc = this.ctx.createOscillator();
+    osc.type = 'sine';
+    const startFreq = isShatter ? 132 : 104 + intensity * 18;
+    const endFreq = isShatter ? 46 : 52;
+    const duration = isShatter ? 0.085 : 0.055;
+
+    osc.frequency.setValueAtTime(startFreq, now);
+    osc.frequency.exponentialRampToValueAtTime(endFreq, now + duration);
+
+    const lp = this.ctx.createBiquadFilter();
+    lp.type = 'lowpass';
+    lp.frequency.setValueAtTime(220, now);
+
+    const gain = this.ctx.createGain();
+    const peakGain = isShatter ? 0.11 : 0.045 + intensity * 0.03;
+    gain.gain.setValueAtTime(0.0001, now);
+    gain.gain.linearRampToValueAtTime(peakGain, now + 0.005);
+    gain.gain.exponentialRampToValueAtTime(0.0001, now + duration);
+
+    osc.connect(lp);
+    lp.connect(gain);
+    gain.connect(panner);
+
+    osc.start(now);
+    osc.stop(now + duration + 0.01);
+  }
+
+  public playBounce(event: BounceEvent): void {
+    if (!this.ctx || this.ctx.state !== 'running' || !this.dryGain || !this.reverbSend) {
+      return;
+    }
+
+    if (this.audioMode === 'music') {
+      if (this.filterTriggerMode === 'bounce') {
+        this.triggerClarityBurst(false);
+      }
+      if (this.keepMusicSfx) {
+        this.playSubtleImpactThud(event.pan, event.intensity, false);
+      }
+      return;
+    }
+
+    const now = this.ctx.currentTime;
+    const notes = SCALES[this.scale];
+    const progressRatio = event.totalRings > 0 ? event.escapedRings / event.totalRings : 0;
+
+    const registerOffset = Math.floor(progressRatio * Math.max(1, notes.length - 6));
+    const windowSize = Math.min(6, notes.length - registerOffset);
+    const noteIdx = registerOffset + (this.noteStep % Math.max(1, windowSize));
+    this.noteStep++;
+
+    const freq = midiToFreq(notes[Math.min(notes.length - 1, noteIdx)]);
+    const amp = 0.14 + event.intensity * 0.16;
+
+    const panner = this.ctx.createStereoPanner();
+    panner.pan.setValueAtTime(Math.max(-0.85, Math.min(0.85, event.pan)), now);
+    panner.connect(this.dryGain);
+    panner.connect(this.reverbSend);
+
+    const env = this.ctx.createGain();
+    env.gain.setValueAtTime(0.0001, now);
+    env.gain.linearRampToValueAtTime(amp, now + 0.006);
+
+    if (this.scale === 'cyberpunk-synth') {
+      const osc1 = this.ctx.createOscillator();
+      const osc2 = this.ctx.createOscillator();
+      osc1.type = 'sawtooth';
+      osc2.type = 'triangle';
+      osc1.frequency.setValueAtTime(freq, now);
+      osc2.frequency.setValueAtTime(freq * 1.005, now);
+
+      const filter = this.ctx.createBiquadFilter();
+      filter.type = 'lowpass';
+      filter.Q.value = 4.2;
+      filter.frequency.setValueAtTime(freq * 6, now);
+      filter.frequency.exponentialRampToValueAtTime(Math.max(180, freq * 1.2), now + 0.24);
+
+      env.gain.exponentialRampToValueAtTime(0.0001, now + 0.28);
+
+      osc1.connect(filter);
+      osc2.connect(filter);
+      filter.connect(env);
+      env.connect(panner);
+
+      osc1.start(now);
+      osc2.start(now);
+      osc1.stop(now + 0.3);
+      osc2.stop(now + 0.3);
+    } else if (this.scale === 'lofi-chill') {
+      const fundamental = this.ctx.createOscillator();
+      const overtone = this.ctx.createOscillator();
+      const overtoneGain = this.ctx.createGain();
+
+      fundamental.type = 'sine';
+      overtone.type = 'triangle';
+      fundamental.frequency.setValueAtTime(freq, now);
+      overtone.frequency.setValueAtTime(freq * 2, now);
+      overtoneGain.gain.setValueAtTime(0.22, now);
+      overtoneGain.gain.exponentialRampToValueAtTime(0.001, now + 0.14);
+
+      env.gain.exponentialRampToValueAtTime(0.0001, now + 0.42);
+
+      fundamental.connect(env);
+      overtone.connect(overtoneGain);
+      overtoneGain.connect(env);
+      env.connect(panner);
+
+      fundamental.start(now);
+      overtone.start(now);
+      fundamental.stop(now + 0.45);
+      overtone.stop(now + 0.45);
+    } else {
+      const osc = this.ctx.createOscillator();
+      const sub = this.ctx.createOscillator();
+      const subGain = this.ctx.createGain();
+
+      osc.type = 'triangle';
+      sub.type = 'sine';
+      osc.frequency.setValueAtTime(freq, now);
+      sub.frequency.setValueAtTime(freq * 2, now);
+      subGain.gain.setValueAtTime(0.16, now);
+      subGain.gain.exponentialRampToValueAtTime(0.001, now + 0.12);
+
+      env.gain.exponentialRampToValueAtTime(0.0001, now + 0.32);
+
+      osc.connect(env);
+      sub.connect(subGain);
+      subGain.connect(env);
+      env.connect(panner);
+
+      osc.start(now);
+      sub.start(now);
+      osc.stop(now + 0.35);
+      sub.stop(now + 0.35);
+    }
+  }
+
+  public playShatter(event: ShatterEvent): void {
+    if (!this.ctx || this.ctx.state !== 'running' || !this.dryGain || !this.reverbSend) {
+      return;
+    }
+
+    if (this.audioMode === 'music') {
+      // On final escape keep full 20kHz clarity during the 1.5s celebration!
+      this.triggerClarityBurst(event.isFinal);
+      if (this.keepMusicSfx) {
+        this.playSubtleImpactThud(event.pan, 1, true);
+      }
+      return;
+    }
+
+    const now = this.ctx.currentTime;
+    const notes = SCALES[this.scale];
+    const progress = event.totalRings > 1 ? event.ringIndex / (event.totalRings - 1) : 1;
+    const rootIdx = Math.min(notes.length - 4, Math.floor(progress * (notes.length - 4)));
+
+    const panner = this.ctx.createStereoPanner();
+    panner.pan.setValueAtTime(Math.max(-0.7, Math.min(0.7, event.pan)), now);
+    panner.connect(this.dryGain);
+    panner.connect(this.reverbSend);
+
+    if (this.noiseBuffer) {
+      const noise = this.ctx.createBufferSource();
+      noise.buffer = this.noiseBuffer;
+
+      const bandpass = this.ctx.createBiquadFilter();
+      bandpass.type = 'bandpass';
+      bandpass.frequency.setValueAtTime(2400 + progress * 2200, now);
+      bandpass.Q.value = 1.6;
+
+      const noiseGain = this.ctx.createGain();
+      noiseGain.gain.setValueAtTime(0.0001, now);
+      noiseGain.gain.linearRampToValueAtTime(0.22, now + 0.004);
+      noiseGain.gain.exponentialRampToValueAtTime(0.0001, now + 0.11);
+
+      noise.connect(bandpass);
+      bandpass.connect(noiseGain);
+      noiseGain.connect(panner);
+
+      noise.start(now);
+      noise.stop(now + 0.13);
+    }
+
+    const chordOffsets = event.isFinal ? [0, 1, 2, 3, 4] : [0, 2, 3];
+    chordOffsets.forEach((offset, idx) => {
+      if (!this.ctx) return;
+      const midi = notes[Math.min(notes.length - 1, rootIdx + offset)] + (event.isFinal ? 0 : 12);
+      const freq = midiToFreq(midi);
+      const start = now + idx * (event.isFinal ? 0.055 : 0.018);
+      const duration = event.isFinal ? 1.15 : 0.45;
+
+      const osc = this.ctx.createOscillator();
+      osc.type = idx % 2 === 0 ? 'sine' : 'triangle';
+      osc.frequency.setValueAtTime(freq, start);
+
+      const gain = this.ctx.createGain();
+      gain.gain.setValueAtTime(0.0001, start);
+      gain.gain.linearRampToValueAtTime(event.isFinal ? 0.16 : 0.11, start + 0.008);
+      gain.gain.exponentialRampToValueAtTime(0.0001, start + duration);
+
+      osc.connect(gain);
+      gain.connect(panner);
+
+      osc.start(start);
+      osc.stop(start + duration + 0.03);
+    });
+  }
+
+  public dispose(): void {
+    this.stopMusic();
+    try {
+      this.keepAliveOsc?.stop();
+      this.keepAliveOsc?.disconnect();
+    } catch {
+      // Ignore already stopped
+    }
+    this.keepAliveOsc = null;
+    this.musicFilter?.disconnect();
+    this.musicGain?.disconnect();
+    this.compressor?.disconnect();
+    this.masterGain?.disconnect();
+    this.dryGain?.disconnect();
+    this.reverbSend?.disconnect();
+    if (this.ctx && this.ctx.state !== 'closed') {
+      void this.ctx.close();
+    }
+    this.ctx = null;
+    this.mediaStreamDest = null;
+    this.musicFilter = null;
+    this.musicGain = null;
+    this.musicBuffer = null;
+  }
+}

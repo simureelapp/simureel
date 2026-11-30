@@ -1,0 +1,654 @@
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { PreviewStage } from './components/PreviewStage';
+import { ProModal } from './components/ProModal';
+import { Sidebar } from './components/Sidebar';
+import { TopBar } from './components/TopBar';
+import { AudioEngine, type AudioEngineConfig } from './engine/audio';
+import { PhysicsEngine, type SimulationStats } from './engine/physics';
+import {
+  detectBestRecordingFormat,
+  triggerDownload,
+  VideoRecorder,
+} from './engine/recorder';
+import { CanvasRenderer } from './engine/renderer';
+import {
+  DEFAULT_CONFIG,
+  PRESETS,
+  type BallSkinConfig,
+  type LoadedMusicTrack,
+  type PresetId,
+  type SimulationConfig,
+} from './types/simulation';
+import {
+  fetchServerEntitlement,
+  type ProFeatureReason,
+} from './utils/pro';
+
+function generateRandomSeed(): number {
+  return Math.floor(1000 + Math.random() * 9000);
+}
+
+function toAudioConfig(cfg: SimulationConfig): AudioEngineConfig {
+  return {
+    audioMode: cfg.audioMode,
+    scale: cfg.scale,
+    volume: cfg.volume,
+    muted: cfg.muted,
+    musicStartOffset: cfg.musicStartOffset,
+    muffleFilterEnabled: cfg.muffleFilterEnabled,
+    baseMuffleFreq: cfg.baseMuffleFreq,
+    clarityBurstDuration: cfg.clarityBurstDuration,
+    filterTriggerMode: cfg.filterTriggerMode,
+    keepMusicSfx: cfg.keepMusicSfx,
+  };
+}
+
+export function App() {
+  const [config, setConfig] = useState<SimulationConfig>(DEFAULT_CONFIG);
+  const [activePreset, setActivePreset] = useState<PresetId | null>('classic-viral');
+  const [isPlaying, setIsPlaying] = useState<boolean>(true);
+  const [isRecording, setIsRecording] = useState<boolean>(false);
+  const [recordingSeconds, setRecordingSeconds] = useState<number>(0);
+  const [exportMessage, setExportMessage] = useState<string | null>(null);
+  const [loadedMusic, setLoadedMusic] = useState<LoadedMusicTrack | null>(null);
+  const [isDecodingAudio, setIsDecodingAudio] = useState<boolean>(false);
+  const [audioError, setAudioError] = useState<string | null>(null);
+
+  // SimuReel Pro server-signed entitlement state (verified via HttpOnly cookie, never plain localStorage)
+  const [isPro, setIsPro] = useState<boolean>(false);
+  const [savedLicenseKey, setSavedLicenseKey] = useState<string | null>(null);
+  const [proModalOpen, setProModalOpen] = useState<boolean>(false);
+  const [proModalReason, setProModalReason] = useState<ProFeatureReason>('general');
+
+  const [stats, setStats] = useState<SimulationStats>({
+    escapedRings: 0,
+    totalRings: DEFAULT_CONFIG.ringCount,
+    bounceCount: 0,
+    elapsedTime: 0,
+    escapedAll: false,
+    completed: false,
+    winnerName: null,
+  });
+
+  const canvasRef = useRef<HTMLCanvasElement | null>(null);
+  const configRef = useRef<SimulationConfig>(config);
+  const isPlayingRef = useRef<boolean>(isPlaying);
+  const isRecordingRef = useRef<boolean>(isRecording);
+  const isProRef = useRef<boolean>(isPro);
+  const recordStartMsRef = useRef<number>(0);
+  const toastTimeoutRef = useRef<number | null>(null);
+
+  const engineRef = useRef<PhysicsEngine | null>(null);
+  const rendererRef = useRef<CanvasRenderer | null>(null);
+  const audioRef = useRef<AudioEngine | null>(null);
+  const recorderRef = useRef<VideoRecorder | null>(null);
+
+  const exportFormatLabel = useMemo(() => {
+    const fmt = detectBestRecordingFormat();
+    return fmt.extension.toUpperCase();
+  }, []);
+
+  useEffect(() => {
+    configRef.current = config;
+  }, [config]);
+
+  useEffect(() => {
+    isPlayingRef.current = isPlaying;
+  }, [isPlaying]);
+
+  useEffect(() => {
+    isRecordingRef.current = isRecording;
+  }, [isRecording]);
+
+  useEffect(() => {
+    isProRef.current = isPro;
+  }, [isPro]);
+
+  // Verify cryptographically signed server entitlement on load (never increments Gumroad uses)
+  useEffect(() => {
+    let cancelled = false;
+    void fetchServerEntitlement().then((entitlement) => {
+      if (cancelled) return;
+      isProRef.current = entitlement.active;
+      setIsPro(entitlement.active);
+      setSavedLicenseKey(entitlement.keyHint);
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, []);
+
+  const showToast = useCallback((message: string) => {
+    setExportMessage(message);
+    if (toastTimeoutRef.current !== null) {
+      window.clearTimeout(toastTimeoutRef.current);
+    }
+    toastTimeoutRef.current = window.setTimeout(() => {
+      setExportMessage(null);
+      toastTimeoutRef.current = null;
+    }, 6500);
+  }, []);
+
+  const openProModal = useCallback((reason: ProFeatureReason = 'general') => {
+    setProModalReason(reason);
+    setProModalOpen(true);
+  }, []);
+
+  const handleProActivated = useCallback(
+    (licenseKey: string) => {
+      isProRef.current = true;
+      setIsPro(true);
+      setSavedLicenseKey(licenseKey);
+      showToast('SimuReel Pro unlocked!');
+    },
+    [showToast]
+  );
+
+  const stopRecordingAndDownload = useCallback(async () => {
+    const recorder = recorderRef.current;
+    if (!recorder || !isRecordingRef.current) return;
+
+    isRecordingRef.current = false;
+    setIsRecording(false);
+    setRecordingSeconds(0);
+
+    const result = await recorder.stop();
+    if (result) {
+      triggerDownload(result);
+      showToast(`Exported ${result.filename}`);
+    } else {
+      showToast('Recording stopped (no video data captured)');
+    }
+  }, [showToast]);
+
+  // Initialize engines once and clean up cleanly on unmount
+  useEffect(() => {
+    const audio = new AudioEngine();
+    audio.setConfig(toAudioConfig(configRef.current));
+    audioRef.current = audio;
+
+    const renderer = new CanvasRenderer();
+    rendererRef.current = renderer;
+
+    const recorder = new VideoRecorder();
+    recorderRef.current = recorder;
+
+    const engine = new PhysicsEngine(configRef.current, {
+      onBounce: (event) => {
+        audio.playBounce(event);
+      },
+      onShatter: (event) => {
+        audio.playShatter(event);
+      },
+      onEscapeHoldComplete: () => {
+        if (isRecordingRef.current) {
+          void stopRecordingAndDownload();
+        }
+        audio.stopMusic();
+        isPlayingRef.current = false;
+        setIsPlaying(false);
+      },
+    });
+    engineRef.current = engine;
+
+    const unlockAudio = () => {
+      void audio.ensureReady();
+    };
+    window.addEventListener('pointerdown', unlockAudio, { passive: true });
+    window.addEventListener('keydown', unlockAudio, { passive: true });
+
+    let rafId = 0;
+    let lastTimestamp = performance.now();
+    let hudAccumulator = 0;
+
+    const tick = (now: number) => {
+      const dt = Math.min((now - lastTimestamp) / 1000, 0.05);
+      lastTimestamp = now;
+
+      if (isPlayingRef.current) {
+        engine.update(dt);
+      }
+
+      const canvas = canvasRef.current;
+      const ctx = canvas?.getContext('2d');
+      if (ctx) {
+        const activeCfg = configRef.current;
+        const renderCfg =
+          !isProRef.current && !activeCfg.showWatermark
+            ? { ...activeCfg, showWatermark: true }
+            : activeCfg;
+        renderer.render(ctx, engine, renderCfg);
+      }
+
+      hudAccumulator += dt;
+      if (hudAccumulator >= 0.08) {
+        hudAccumulator = 0;
+        setStats(engine.getStats());
+        if (isRecordingRef.current) {
+          setRecordingSeconds((performance.now() - recordStartMsRef.current) / 1000);
+        }
+      }
+
+      rafId = window.requestAnimationFrame(tick);
+    };
+
+    rafId = window.requestAnimationFrame(tick);
+
+    return () => {
+      window.cancelAnimationFrame(rafId);
+      window.removeEventListener('pointerdown', unlockAudio);
+      window.removeEventListener('keydown', unlockAudio);
+      if (toastTimeoutRef.current !== null) {
+        window.clearTimeout(toastTimeoutRef.current);
+      }
+      recorder.abort();
+      audio.dispose();
+    };
+  }, [stopRecordingAndDownload]);
+
+  // Keep AudioEngine synced whenever audio settings change
+  useEffect(() => {
+    audioRef.current?.setConfig({
+      audioMode: config.audioMode,
+      scale: config.scale,
+      volume: config.volume,
+      muted: config.muted,
+      musicStartOffset: config.musicStartOffset,
+      muffleFilterEnabled: config.muffleFilterEnabled,
+      baseMuffleFreq: config.baseMuffleFreq,
+      clarityBurstDuration: config.clarityBurstDuration,
+      filterTriggerMode: config.filterTriggerMode,
+      keepMusicSfx: config.keepMusicSfx,
+    });
+  }, [
+    config.audioMode,
+    config.scale,
+    config.volume,
+    config.muted,
+    config.musicStartOffset,
+    config.muffleFilterEnabled,
+    config.baseMuffleFreq,
+    config.clarityBurstDuration,
+    config.filterTriggerMode,
+    config.keepMusicSfx,
+  ]);
+
+  const handleUpdateConfig = useCallback(
+    <K extends keyof SimulationConfig>(key: K, value: SimulationConfig[K]) => {
+      if (key === 'showWatermark' && value === false && !isProRef.current) {
+        openProModal('watermark');
+        return;
+      }
+
+      void audioRef.current?.ensureReady();
+
+      setConfig((prev) => {
+        const next = { ...prev, [key]: value };
+        configRef.current = next;
+        const engine = engineRef.current;
+        const audio = audioRef.current;
+
+        if (audio) {
+          audio.setConfig(toAudioConfig(next));
+        }
+
+        if (engine) {
+          if (key === 'ringCount' || key === 'seed' || key === 'ballCount') {
+            engine.reset(next);
+            audio?.resetSequence();
+            if (next.audioMode === 'music' && isPlayingRef.current) {
+              audio?.restartMusicFromOffset(next.musicStartOffset);
+            }
+            setStats(engine.getStats());
+          } else {
+            engine.syncLiveConfig(next);
+          }
+        }
+
+        if (key === 'audioMode') {
+          if (value === 'music') {
+            if (prev.outroDuration <= 2.0) {
+              next.outroDuration = 5.5;
+              engine?.syncLiveConfig(next);
+            }
+            if (isPlayingRef.current && audio?.hasLoadedMusic()) {
+              audio.restartMusicFromOffset(next.musicStartOffset);
+            }
+          } else if (value === 'synth') {
+            if (prev.outroDuration === 5.5) {
+              next.outroDuration = 2.0;
+              engine?.syncLiveConfig(next);
+            }
+            audio?.stopMusic();
+          }
+        } else if (
+          key === 'musicStartOffset' &&
+          next.audioMode === 'music' &&
+          isPlayingRef.current &&
+          audio?.hasLoadedMusic()
+        ) {
+          audio.restartMusicFromOffset(value as number);
+        }
+
+        return next;
+      });
+
+      if (
+        key !== 'volume' &&
+        key !== 'muted' &&
+        key !== 'audioMode' &&
+        key !== 'musicStartOffset' &&
+        key !== 'muffleFilterEnabled' &&
+        key !== 'baseMuffleFreq' &&
+        key !== 'clarityBurstDuration' &&
+        key !== 'filterTriggerMode' &&
+        key !== 'keepMusicSfx'
+      ) {
+        setActivePreset(null);
+      }
+    },
+    [openProModal]
+  );
+
+  const handleUpdateBall = useCallback(
+    (index: number, patch: Partial<BallSkinConfig>) => {
+      void audioRef.current?.ensureReady();
+
+      setConfig((prev) => {
+        const nextBalls = prev.balls.map((ball, i) =>
+          i === index ? { ...ball, ...patch } : ball
+        );
+        const next: SimulationConfig = { ...prev, balls: nextBalls };
+        configRef.current = next;
+        engineRef.current?.syncLiveConfig(next);
+        return next;
+      });
+    },
+    []
+  );
+
+  const handleUploadAudio = useCallback(
+    async (file: File) => {
+      if (!isProRef.current) {
+        openProModal('custom-music');
+        return;
+      }
+
+      const audio = audioRef.current;
+      if (!audio) return;
+
+      setIsDecodingAudio(true);
+      setAudioError(null);
+      try {
+        const track = await audio.loadAudioFile(file);
+        setLoadedMusic(track);
+        setConfig((prev) => {
+          const next: SimulationConfig = {
+            ...prev,
+            audioMode: 'music',
+            musicStartOffset: 0,
+            outroDuration: prev.outroDuration <= 2.0 ? 5.5 : prev.outroDuration,
+          };
+          configRef.current = next;
+          audio.setConfig(toAudioConfig(next));
+          engineRef.current?.syncLiveConfig(next);
+          if (isPlayingRef.current && !engineRef.current?.completed) {
+            audio.restartMusicFromOffset(0);
+          }
+          return next;
+        });
+      } catch (err) {
+        const msg = err instanceof Error ? err.message : 'Failed to decode audio file.';
+        setAudioError(msg);
+      } finally {
+        setIsDecodingAudio(false);
+      }
+    },
+    [openProModal]
+  );
+
+  const handleClearAudio = useCallback(() => {
+    audioRef.current?.clearMusicTrack();
+    setLoadedMusic(null);
+    setAudioError(null);
+    setConfig((prev) => {
+      const next = { ...prev, musicStartOffset: 0 };
+      configRef.current = next;
+      return next;
+    });
+  }, []);
+
+  const handleApplyPreset = useCallback((presetId: PresetId) => {
+    const preset = PRESETS.find((p) => p.id === presetId);
+    if (!preset) return;
+
+    void audioRef.current?.ensureReady();
+
+    setConfig((prev) => {
+      const next: SimulationConfig = {
+        ...prev,
+        ...preset.config,
+      };
+      configRef.current = next;
+      engineRef.current?.reset(next);
+      audioRef.current?.resetSequence();
+      if (next.audioMode === 'music' && audioRef.current?.hasLoadedMusic()) {
+        audioRef.current.restartMusicFromOffset(next.musicStartOffset);
+      }
+      if (engineRef.current) {
+        setStats(engineRef.current.getStats());
+      }
+      return next;
+    });
+    setActivePreset(presetId);
+    isPlayingRef.current = true;
+    setIsPlaying(true);
+  }, []);
+
+  const handleTogglePlay = useCallback(() => {
+    if (isRecordingRef.current) return;
+    void audioRef.current?.ensureReady();
+
+    const engine = engineRef.current;
+    const audio = audioRef.current;
+    const cfg = configRef.current;
+
+    if (isPlayingRef.current) {
+      audio?.pauseMusic();
+      isPlayingRef.current = false;
+      setIsPlaying(false);
+    } else {
+      if (engine?.completed) {
+        engine.reset(cfg);
+        audio?.resetSequence();
+        setStats(engine.getStats());
+        if (cfg.audioMode === 'music') {
+          audio?.restartMusicFromOffset(cfg.musicStartOffset);
+        }
+      } else if (cfg.audioMode === 'music') {
+        audio?.startMusic();
+      }
+      isPlayingRef.current = true;
+      setIsPlaying(true);
+    }
+  }, []);
+
+  const handleReset = useCallback(() => {
+    if (isRecordingRef.current) return;
+    void audioRef.current?.ensureReady();
+
+    const engine = engineRef.current;
+    const audio = audioRef.current;
+    const cfg = configRef.current;
+    if (engine) {
+      engine.reset(cfg);
+      audio?.resetSequence();
+      setStats(engine.getStats());
+    }
+    if (cfg.audioMode === 'music') {
+      audio?.restartMusicFromOffset(cfg.musicStartOffset);
+    }
+    isPlayingRef.current = true;
+    setIsPlaying(true);
+  }, []);
+
+  const handleRandomizeSeed = useCallback(() => {
+    if (isRecordingRef.current) return;
+    void audioRef.current?.ensureReady();
+
+    const newSeed = generateRandomSeed();
+    setConfig((prev) => {
+      const next = { ...prev, seed: newSeed };
+      configRef.current = next;
+      engineRef.current?.reset(next);
+      audioRef.current?.resetSequence();
+      if (next.audioMode === 'music') {
+        audioRef.current?.restartMusicFromOffset(next.musicStartOffset);
+      }
+      if (engineRef.current) {
+        setStats(engineRef.current.getStats());
+      }
+      return next;
+    });
+    isPlayingRef.current = true;
+    setIsPlaying(true);
+  }, []);
+
+  const handleStartRecord = useCallback(async () => {
+    const canvas = canvasRef.current;
+    const engine = engineRef.current;
+    const renderer = rendererRef.current;
+    const audio = audioRef.current;
+    const recorder = recorderRef.current;
+    if (!canvas || !engine || !renderer || !audio || !recorder) return;
+
+    await audio.ensureReady();
+    const cfg = configRef.current;
+    const exportCfg =
+      !isProRef.current && !cfg.showWatermark ? { ...cfg, showWatermark: true } : cfg;
+    audio.setConfig(toAudioConfig(exportCfg));
+    audio.resetSequence();
+
+    engine.reset(exportCfg);
+    setStats(engine.getStats());
+
+    const ctx = canvas.getContext('2d');
+    if (ctx) {
+      renderer.render(ctx, engine, exportCfg);
+    }
+
+    try {
+      const audioStream = audio.getMediaStream();
+      recorder.start(canvas, audioStream, (result) => {
+        isRecordingRef.current = false;
+        setIsRecording(false);
+        setRecordingSeconds(0);
+        if (result) {
+          triggerDownload(result);
+          showToast(`Exported ${result.filename}`);
+        }
+      });
+
+      if (exportCfg.audioMode === 'music') {
+        audio.restartMusicFromOffset(exportCfg.musicStartOffset);
+      }
+
+      recordStartMsRef.current = performance.now();
+      isRecordingRef.current = true;
+      setIsRecording(true);
+      setRecordingSeconds(0);
+      setExportMessage(null);
+      isPlayingRef.current = true;
+      setIsPlaying(true);
+    } catch (err) {
+      const message = err instanceof Error ? err.message : 'Unable to start video recording';
+      showToast(message);
+    }
+  }, [showToast]);
+
+  // Keyboard shortcuts (Space = Play/Pause, R = Reset, S = Randomize)
+  useEffect(() => {
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (proModalOpen) return;
+      const target = event.target as HTMLElement | null;
+      if (
+        target &&
+        (target.tagName === 'INPUT' ||
+          target.tagName === 'TEXTAREA' ||
+          target.tagName === 'SELECT' ||
+          target.isContentEditable)
+      ) {
+        return;
+      }
+
+      if (event.code === 'Space') {
+        event.preventDefault();
+        handleTogglePlay();
+      } else if (event.key === 'r' || event.key === 'R') {
+        event.preventDefault();
+        handleReset();
+      } else if (event.key === 's' || event.key === 'S') {
+        event.preventDefault();
+        handleRandomizeSeed();
+      }
+    };
+
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [handleRandomizeSeed, handleReset, handleTogglePlay, proModalOpen]);
+
+  return (
+    <div className="h-[100dvh] w-screen flex flex-col bg-[#09090b] text-zinc-100 overflow-hidden">
+      <TopBar
+        isRecording={isRecording}
+        recordingSeconds={recordingSeconds}
+        exportMessage={exportMessage}
+        exportFormatLabel={exportFormatLabel}
+        isPro={isPro}
+        onOpenPro={() => openProModal('general')}
+        onStartRecord={() => void handleStartRecord()}
+        onStopRecord={() => void stopRecordingAndDownload()}
+      />
+
+      <div className="flex-1 flex flex-col md:flex-row min-h-0 overflow-hidden">
+        <Sidebar
+          config={config}
+          activePreset={activePreset}
+          disabled={isRecording}
+          isPro={isPro}
+          loadedMusic={loadedMusic}
+          isDecodingAudio={isDecodingAudio}
+          audioError={audioError}
+          onRequirePro={openProModal}
+          onUpdateConfig={handleUpdateConfig}
+          onUpdateBall={handleUpdateBall}
+          onApplyPreset={handleApplyPreset}
+          onUploadAudio={(file) => void handleUploadAudio(file)}
+          onClearAudio={handleClearAudio}
+        />
+
+        <PreviewStage
+          canvasRef={canvasRef}
+          stats={stats}
+          isPlaying={isPlaying}
+          isRecording={isRecording}
+          seed={config.seed}
+          onTogglePlay={handleTogglePlay}
+          onReset={handleReset}
+          onRandomizeSeed={handleRandomizeSeed}
+        />
+      </div>
+
+      <ProModal
+        open={proModalOpen}
+        isPro={isPro}
+        savedKey={savedLicenseKey}
+        reason={proModalReason}
+        onClose={() => setProModalOpen(false)}
+        onActivated={handleProActivated}
+      />
+    </div>
+  );
+}
+
+export default App;
