@@ -176,6 +176,7 @@ export class PhysicsEngine {
   private clarityCountdownRate = 0;
   private outroBurstTimer = 0;
   private outroFadeTriggered = false;
+  private timeSinceLastShatter = 0;
 
   constructor(config: SimulationConfig, callbacks: PhysicsCallbacks = {}) {
     this.config = { ...config, balls: config.balls.map((b) => ({ ...b })) };
@@ -273,6 +274,7 @@ export class PhysicsEngine {
     this.counterPop = 0;
     this.outroBurstTimer = 0;
     this.outroFadeTriggered = false;
+    this.timeSinceLastShatter = 0;
   }
 
   public getStats(): SimulationStats {
@@ -496,6 +498,9 @@ export class PhysicsEngine {
   private stepPhysics(dt: number): void {
     if (!this.completed) {
       this.elapsedTime += dt;
+    }
+    if (!this.escapedAll) {
+      this.timeSinceLastShatter += dt;
     }
 
     if (this.bounceAudioCooldown > 0) {
@@ -802,10 +807,38 @@ export class PhysicsEngine {
     let vx = nx * newVn + tx * newVt;
     let vy = ny * newVn + ty * newVt;
 
-    // In Hyper-Rings mode, add a lively upward/inward kick when bouncing near the bottom
-    // so the ball never loses momentum or rolls sluggishly along the bottom arc
-    if (isHyper && ny > 0.5) {
-      vy -= 140 * worldScale;
+    // In Hyper-Rings mode, prevent vertical stalls and periodic miss-loops:
+    // 1. Add lively upward kick on bottom impacts
+    // 2. Enforce healthy horizontal velocity (never stuck bouncing straight up/down with vx ≈ 0)
+    // 3. If > 2.2s pass without shattering a ring, inject a natural tangential angular nudge
+    if (isHyper) {
+      if (ny > 0.5) {
+        vy -= 140 * worldScale;
+      }
+
+      const minHorizontalSpeed = 180 * worldScale;
+      if (Math.abs(vx) < minHorizontalSpeed) {
+        const kickSign =
+          Math.abs(vx) > 8 * worldScale
+            ? Math.sign(vx)
+            : this.bounceCount % 2 === 0
+              ? 1
+              : -1;
+        const nudge = (220 + (this.bounceCount % 3) * 45) * worldScale;
+        vx = kickSign * Math.max(Math.abs(vx) + nudge * 0.65, nudge);
+      }
+
+      if (this.timeSinceLastShatter >= 2.2) {
+        const stallBoost =
+          (230 + Math.min(280, (this.timeSinceLastShatter - 2.2) * 140)) * worldScale;
+        const dirSign = this.bounceCount % 2 === 0 ? 1 : -1;
+        vx += tx * stallBoost * dirSign;
+        vy += ty * stallBoost * dirSign;
+        // Ensure upward momentum if bouncing near bottom while stalled
+        if (ny > 0.35 && vy > -260 * worldScale) {
+          vy -= 220 * worldScale;
+        }
+      }
     }
 
     if (this.config.speedUpOnBounce) {
@@ -876,6 +909,7 @@ export class PhysicsEngine {
 
   private shatterRing(ring: Ring, escapingBall: Ball): void {
     ring.broken = true;
+    this.timeSinceLastShatter = 0;
     const ringIndex = this.activeRingIndex;
     this.activeRingIndex++;
     const isFinal = this.activeRingIndex >= this.rings.length;
