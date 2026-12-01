@@ -79,6 +79,7 @@ export interface SimulationConfig {
   hookText: string;
   hookFontSize: number;
   showWatermark: boolean;
+  showOutroCta: boolean;
   showCenterCounter: boolean;
   centerCounterMode: CenterCounterMode;
   customCountdownStart: number;
@@ -189,8 +190,8 @@ export const DEFAULT_CONFIG: SimulationConfig = {
   muted: false,
   musicStartOffset: 0,
   muffleFilterEnabled: true,
-  baseMuffleFreq: 380,
-  clarityBurstDuration: 0.45,
+  baseMuffleFreq: 520,
+  clarityBurstDuration: 0.85,
   filterTriggerMode: 'shatter',
   keepMusicSfx: false,
 
@@ -198,6 +199,7 @@ export const DEFAULT_CONFIG: SimulationConfig = {
   hookText: 'Will it destroy {rings} rings?',
   hookFontSize: 64,
   showWatermark: true,
+  showOutroCta: true,
   showCenterCounter: true,
   centerCounterMode: 'remaining-rings',
   customCountdownStart: 100,

@@ -157,6 +157,14 @@ export function Sidebar({
     onUpdateConfig('showWatermark', nextChecked);
   };
 
+  const handleToggleOutroCta = (nextChecked: boolean) => {
+    if (!isPro && !nextChecked) {
+      onRequirePro('watermark');
+      return;
+    }
+    onUpdateConfig('showOutroCta', nextChecked);
+  };
+
   const maxOffset = loadedMusic
     ? Math.max(0.5, Math.floor((loadedMusic.duration - 0.5) * 2) / 2)
     : 0;
@@ -742,7 +750,7 @@ export function Sidebar({
                           label="Clarity Burst Duration"
                           value={config.clarityBurstDuration}
                           min={0.15}
-                          max={1.5}
+                          max={2.0}
                           step={0.05}
                           displayValue={`${config.clarityBurstDuration.toFixed(2)}s`}
                           onChange={(v) => onUpdateConfig('clarityBurstDuration', v)}
@@ -971,13 +979,13 @@ export function Sidebar({
                 ) : null}
               </div>
 
-              {/* Bottom Watermark (Forced ON for Free users; Pro to remove) */}
-              <div className="pt-2 border-t border-zinc-800/80 space-y-1.5">
+              {/* Bottom Watermark & Outro CTA (Forced ON for Free users; Pro to remove) */}
+              <div className="pt-2 border-t border-zinc-800/80 space-y-2.5">
                 {!isPro ? (
                   <div className="flex items-center justify-between">
                     <span className="inline-flex items-center gap-1 text-[10px] font-semibold uppercase tracking-wider text-amber-300">
                       <Crown className="w-3 h-3" />
-                      Pro to remove watermark
+                      Pro to remove branding
                     </span>
                     <button
                       type="button"
@@ -988,6 +996,16 @@ export function Sidebar({
                     </button>
                   </div>
                 ) : null}
+                <ToggleControl
+                  label="Show Outro CTA"
+                  description={
+                    isPro
+                      ? 'Displays "simureel.vercel.app" banner on escape'
+                      : 'Always ON in Free plan — upgrade to remove'
+                  }
+                  checked={isPro ? config.showOutroCta : true}
+                  onChange={handleToggleOutroCta}
+                />
                 <ToggleControl
                   label="Bottom Watermark"
                   description={

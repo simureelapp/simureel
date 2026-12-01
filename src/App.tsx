@@ -218,8 +218,8 @@ export function App() {
       if (ctx) {
         const activeCfg = configRef.current;
         const renderCfg =
-          !isProRef.current && !activeCfg.showWatermark
-            ? { ...activeCfg, showWatermark: true }
+          !isProRef.current && (!activeCfg.showWatermark || !activeCfg.showOutroCta)
+            ? { ...activeCfg, showWatermark: true, showOutroCta: true }
             : activeCfg;
         renderer.render(ctx, engine, renderCfg);
       }
@@ -279,7 +279,11 @@ export function App() {
 
   const handleUpdateConfig = useCallback(
     <K extends keyof SimulationConfig>(key: K, value: SimulationConfig[K]) => {
-      if (key === 'showWatermark' && value === false && !isProRef.current) {
+      if (
+        (key === 'showWatermark' || key === 'showOutroCta') &&
+        value === false &&
+        !isProRef.current
+      ) {
         openProModal('watermark');
         return;
       }
@@ -548,7 +552,9 @@ export function App() {
     await audio.ensureReady();
     const cfg = configRef.current;
     const exportCfg =
-      !isProRef.current && !cfg.showWatermark ? { ...cfg, showWatermark: true } : cfg;
+      !isProRef.current && (!cfg.showWatermark || !cfg.showOutroCta)
+        ? { ...cfg, showWatermark: true, showOutroCta: true }
+        : cfg;
     audio.setConfig(toAudioConfig(exportCfg));
     audio.resetSequence();
 

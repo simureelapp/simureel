@@ -11,6 +11,7 @@ interface SupportedFormat {
 }
 
 const MIME_CANDIDATES: SupportedFormat[] = [
+  { mimeType: 'video/mp4;codecs=avc1.640028,mp4a.40.2', extension: 'mp4' },
   { mimeType: 'video/mp4;codecs=avc1.42E01E,mp4a.40.2', extension: 'mp4' },
   { mimeType: 'video/mp4;codecs=avc1,mp4a.40.2', extension: 'mp4' },
   { mimeType: 'video/mp4', extension: 'mp4' },
@@ -71,8 +72,8 @@ export class VideoRecorder {
     const combinedStream = new MediaStream(tracks);
 
     const options: MediaRecorderOptions = {
-      videoBitsPerSecond: 8_000_000,
-      audioBitsPerSecond: 192_000,
+      videoBitsPerSecond: 18_000_000,
+      audioBitsPerSecond: 256_000,
     };
     if (format.mimeType) {
       options.mimeType = format.mimeType;

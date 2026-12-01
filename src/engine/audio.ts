@@ -66,8 +66,8 @@ export class AudioEngine {
   private muted = false;
   private musicStartOffset = 0;
   private muffleFilterEnabled = true;
-  private baseMuffleFreq = 380;
-  private clarityBurstDuration = 0.45;
+  private baseMuffleFreq = 520;
+  private clarityBurstDuration = 0.85;
   private filterTriggerMode: FilterTriggerMode = 'shatter';
   private keepMusicSfx = false;
   private noteStep = 0;
@@ -87,7 +87,7 @@ export class AudioEngine {
     this.musicStartOffset = Math.max(0, cfg.musicStartOffset);
     this.muffleFilterEnabled = cfg.muffleFilterEnabled;
     this.baseMuffleFreq = Math.max(150, Math.min(1000, cfg.baseMuffleFreq));
-    this.clarityBurstDuration = Math.max(0.15, Math.min(1.5, cfg.clarityBurstDuration));
+    this.clarityBurstDuration = Math.max(0.15, Math.min(2.0, cfg.clarityBurstDuration));
     this.filterTriggerMode = cfg.filterTriggerMode;
     this.keepMusicSfx = cfg.keepMusicSfx;
 
@@ -326,7 +326,7 @@ export class AudioEngine {
       return;
     }
 
-    const holdTime = Math.min(0.18, Math.max(0.08, this.clarityBurstDuration * 0.3));
+    const holdTime = Math.min(0.28, Math.max(0.12, this.clarityBurstDuration * 0.32));
 
     if (alreadyClear) {
       // Seamless continuous clarity extension while tunneling through multiple rings (zero clicks/ramps)
@@ -391,9 +391,9 @@ export class AudioEngine {
     const currentFreq = Math.max(120, Math.min(CLEAR_FREQUENCY_HZ, freqParam.value || CLEAR_FREQUENCY_HZ));
     const currentGain = Math.max(0.01, gainParam.value || CLEAR_BURST_GAIN);
     freqParam.setValueAtTime(currentFreq, now);
-    freqParam.exponentialRampToValueAtTime(Math.max(120, this.baseMuffleFreq), now + 0.24);
+    freqParam.exponentialRampToValueAtTime(Math.max(120, this.baseMuffleFreq), now + 0.65);
     gainParam.setValueAtTime(currentGain, now);
-    gainParam.linearRampToValueAtTime(MUFFLED_GAIN, now + 0.24);
+    gainParam.linearRampToValueAtTime(MUFFLED_GAIN, now + 0.65);
   }
 
   private stopMusicSourceOnly(): void {

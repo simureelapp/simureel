@@ -157,6 +157,8 @@ export class CanvasRenderer {
     config: SimulationConfig
   ): void {
     ctx.save();
+    ctx.imageSmoothingEnabled = true;
+    ctx.imageSmoothingQuality = 'high';
 
     // 1. Background fill
     ctx.fillStyle = config.backgroundColor;
@@ -227,12 +229,16 @@ export class CanvasRenderer {
       this.drawHookText(ctx, config);
     }
 
-    // 11. Celebratory Escape / Multi-Ball Winner Banner
+    // 11. Celebratory Escape / Multi-Ball Winner Banner + High-Conversion Outro CTA
     if (engine.escapedAll) {
       if (config.ballCount > 1 && engine.winner) {
         this.drawWinnerBanner(ctx, engine, engine.winner);
       } else {
         this.drawEscapeBanner(ctx, engine);
+      }
+
+      if (config.showOutroCta) {
+        this.drawOutroCtaBanner(ctx, engine);
       }
     }
 
@@ -945,6 +951,72 @@ export class CanvasRenderer {
     ctx.shadowBlur = 22;
     ctx.fillStyle = '#ffffff';
     ctx.fillText(displayTitle, startX + avatarSize + avatarGap, 2);
+
+    ctx.restore();
+  }
+
+  private drawOutroCtaBanner(ctx: CanvasRenderingContext2D, engine: PhysicsEngine): void {
+    // Smooth fade-in + subtle upward slide right after "ESCAPED!" / Winner Banner pops in
+    const delay = 0.22;
+    const rawT = Math.max(0, Math.min(1, (engine.escapeHoldTimer - delay) / 0.42));
+    if (rawT <= 0) return;
+
+    const eased = 1 - Math.pow(1 - rawT, 3);
+    const slideOffset = (1 - eased) * 28;
+    const pulse = 0.5 + 0.5 * Math.sin(engine.escapeHoldTimer * Math.PI * 1.8);
+
+    const cardW = 630;
+    const cardH = 126;
+    const cardCenterY = CENTER_Y + 196 + slideOffset;
+
+    ctx.save();
+    ctx.translate(CENTER_X, cardCenterY);
+    ctx.globalAlpha = eased;
+
+    // Outer neon border gradient
+    const borderGrad = ctx.createLinearGradient(-cardW / 2, 0, cardW / 2, 0);
+    borderGrad.addColorStop(0, '#22d3ee');
+    borderGrad.addColorStop(0.5, '#a855f7');
+    borderGrad.addColorStop(1, '#38bdf8');
+
+    // High-contrast dark glass CTA pill
+    ctx.save();
+    ctx.shadowColor = 'rgba(34, 211, 238, 0.55)';
+    ctx.shadowBlur = 24 + pulse * 14;
+    ctx.fillStyle = 'rgba(9, 11, 20, 0.90)';
+    ctx.strokeStyle = borderGrad;
+    ctx.lineWidth = 3.5;
+    ctx.beginPath();
+    ctx.roundRect(-cardW / 2, -cardH / 2, cardW, cardH, 28);
+    ctx.fill();
+    ctx.stroke();
+    ctx.restore();
+
+    // Subtle inner top sheen
+    ctx.strokeStyle = 'rgba(255, 255, 255, 0.14)';
+    ctx.lineWidth = 1.5;
+    ctx.beginPath();
+    ctx.roundRect(-cardW / 2 + 4, -cardH / 2 + 4, cardW - 8, cardH - 8, 24);
+    ctx.stroke();
+
+    // Line 1: Subtle prompt
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.font = '600 26px "Inter", system-ui, sans-serif';
+    ctx.fillStyle = 'rgba(228, 228, 231, 0.80)';
+    ctx.fillText('Make your own simulation free', 0, -22);
+
+    // Line 2: Bright neon cyan/white URL
+    const urlGrad = ctx.createLinearGradient(-220, 0, 220, 0);
+    urlGrad.addColorStop(0, '#67e8f9');
+    urlGrad.addColorStop(0.5, '#ffffff');
+    urlGrad.addColorStop(1, '#38bdf8');
+
+    ctx.font = '800 44px "Space Grotesk", "Inter", system-ui, sans-serif';
+    ctx.shadowColor = 'rgba(34, 211, 238, 0.75)';
+    ctx.shadowBlur = 18 + pulse * 10;
+    ctx.fillStyle = urlGrad;
+    ctx.fillText('simureel.vercel.app', 0, 24);
 
     ctx.restore();
   }
