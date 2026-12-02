@@ -5,6 +5,8 @@ export type ProFeatureReason =
   | 'watermark'
   | 'custom-music'
   | 'custom-image'
+  | 'hyper-rings-cap'
+  | 'hd-export'
   | 'general';
 
 export interface LicenseValidationResult {

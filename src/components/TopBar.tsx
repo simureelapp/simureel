@@ -1,11 +1,14 @@
 import { Check, CheckCircle2, Circle, Crown, Film, Sparkles, Square } from 'lucide-react';
+import type { ExportQuality } from '../types/simulation';
 
 interface TopBarProps {
   isRecording: boolean;
   recordingSeconds: number;
   exportMessage: string | null;
   exportFormatLabel: string;
+  exportQuality: ExportQuality;
   isPro: boolean;
+  onSelectExportQuality: (quality: ExportQuality) => void;
   onOpenPro: () => void;
   onStartRecord: () => void;
   onStopRecord: () => void;
@@ -23,7 +26,9 @@ export function TopBar({
   recordingSeconds,
   exportMessage,
   exportFormatLabel,
+  exportQuality,
   isPro,
+  onSelectExportQuality,
   onOpenPro,
   onStartRecord,
   onStopRecord,
@@ -77,17 +82,17 @@ export function TopBar({
               Reel
             </span>
           </h1>
-          <span className="hidden lg:inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 text-[11px] font-mono text-zinc-400 bg-zinc-900 border border-zinc-800 px-2 py-0.5 rounded-md">
+          <span className="hidden xl:inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 text-[11px] font-mono text-zinc-400 bg-zinc-900 border border-zinc-800 px-2 py-0.5 rounded-md">
             <span className="w-1.5 h-1.5 rounded-full bg-emerald-400 shrink-0" />
-            9:16 &bull; 1080&times;1920 &bull; 60fps
+            9:16 &bull; {exportQuality === '1080p' ? '1080×1920' : '720×1280'} &bull; 60fps
           </span>
         </div>
       </div>
 
-      {/* Right: Export Status + Go Pro / PRO Badge + Primary Record & Export CTA */}
-      <div className="flex items-center gap-1.5 sm:gap-2.5 shrink-0">
+      {/* Right: Export Status + Go Pro / PRO Badge + Quality Toggle + Primary Record & Export CTA */}
+      <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">
         {exportMessage && !isRecording ? (
-          <div className="hidden md:flex items-center gap-1.5 text-xs text-emerald-300 bg-emerald-500/10 border border-emerald-500/30 px-2.5 py-1 rounded-lg max-w-[200px] lg:max-w-[250px]">
+          <div className="hidden lg:flex items-center gap-1.5 text-xs text-emerald-300 bg-emerald-500/10 border border-emerald-500/30 px-2.5 py-1 rounded-lg max-w-[180px] xl:max-w-[230px]">
             <CheckCircle2 className="w-3.5 h-3.5 shrink-0" />
             <span className="truncate">{exportMessage}</span>
           </div>
@@ -100,7 +105,7 @@ export function TopBar({
               type="button"
               onClick={onOpenPro}
               title="SimuReel Pro Active — View license"
-              className="inline-flex items-center gap-1 whitespace-nowrap shrink-0 px-2.5 py-1.5 rounded-lg text-[11px] font-bold tracking-wide text-emerald-300 bg-emerald-500/15 hover:bg-emerald-500/20 border border-emerald-400/40 shadow-[0_0_16px_rgba(52,211,153,0.18)] transition-colors cursor-pointer"
+              className="inline-flex items-center gap-1 whitespace-nowrap shrink-0 px-2 sm:px-2.5 py-1.5 rounded-lg text-[10.5px] sm:text-[11px] font-bold tracking-wide text-emerald-300 bg-emerald-500/15 hover:bg-emerald-500/20 border border-emerald-400/40 shadow-[0_0_16px_rgba(52,211,153,0.18)] transition-colors cursor-pointer"
             >
               <span>PRO</span>
               <Check className="w-3 h-3 stroke-[3]" />
@@ -110,13 +115,59 @@ export function TopBar({
               type="button"
               onClick={onOpenPro}
               title="Upgrade to SimuReel Pro"
-              className="inline-flex items-center gap-1 whitespace-nowrap shrink-0 px-2.5 py-1.5 rounded-lg text-[11px] font-semibold text-amber-200 bg-amber-500/12 hover:bg-amber-500/20 border border-amber-400/35 hover:border-amber-400/60 transition-all cursor-pointer"
+              className="inline-flex items-center gap-1 whitespace-nowrap shrink-0 px-1.5 sm:px-2.5 py-1.5 rounded-lg text-[10.5px] sm:text-[11px] font-semibold text-amber-200 bg-amber-500/12 hover:bg-amber-500/20 border border-amber-400/35 hover:border-amber-400/60 transition-all cursor-pointer"
             >
               <Crown className="w-3 h-3 text-amber-300 shrink-0" />
-              <span>Go Pro</span>
+              <span className="sm:hidden">Pro</span>
+              <span className="hidden sm:inline">Go Pro</span>
               <Sparkles className="w-3 h-3 text-amber-300 shrink-0 hidden sm:inline" />
             </button>
           )
+        ) : null}
+
+        {/* 720p vs 1080p60 HD Export Quality Selector */}
+        {!isRecording ? (
+          <div
+            role="group"
+            aria-label="Export quality"
+            className="inline-flex items-center p-0.5 rounded-lg bg-zinc-900 border border-zinc-800 shrink-0"
+          >
+            <button
+              type="button"
+              onClick={() => onSelectExportQuality('720p')}
+              title="Free 720×1280 9:16 export (6 Mbps)"
+              className={`px-1.5 sm:px-2 py-1 rounded-md text-[10px] sm:text-[11px] font-semibold font-mono transition-all cursor-pointer whitespace-nowrap ${
+                exportQuality === '720p'
+                  ? 'bg-zinc-700/90 text-white shadow-sm'
+                  : 'text-zinc-400 hover:text-zinc-200'
+              }`}
+            >
+              720p
+            </button>
+            <button
+              type="button"
+              onClick={() => onSelectExportQuality('1080p')}
+              title={
+                isPro
+                  ? 'Pro 1080×1920 60fps HD export (18 Mbps)'
+                  : 'Pro Feature: Crisp 1080×1920 60fps HD export (18 Mbps)'
+              }
+              className={`inline-flex items-center gap-1 px-1.5 sm:px-2 py-1 rounded-md text-[10px] sm:text-[11px] font-semibold transition-all cursor-pointer whitespace-nowrap ${
+                exportQuality === '1080p'
+                  ? 'bg-gradient-to-r from-violet-600 to-cyan-600 text-white shadow-sm'
+                  : 'text-zinc-300 hover:text-white'
+              }`}
+            >
+              <span className="font-mono sm:hidden">1080p</span>
+              <span className="font-mono hidden sm:inline">1080p60 HD</span>
+              <Sparkles className="w-3 h-3 text-cyan-300 shrink-0 hidden md:inline" />
+              {!isPro ? (
+                <span className="hidden sm:inline text-[8.5px] font-bold uppercase px-1 py-px rounded bg-amber-500/20 text-amber-200 border border-amber-400/40">
+                  PRO
+                </span>
+              ) : null}
+            </button>
+          </div>
         ) : null}
 
         {isRecording ? (

@@ -240,8 +240,15 @@ export function Sidebar({
                 <div
                   className={`h-1 w-full rounded-full bg-gradient-to-r ${preset.accent} mb-1.5 opacity-90`}
                 />
-                <div className="text-[11px] font-semibold tracking-tight text-zinc-100 leading-tight whitespace-nowrap truncate">
-                  {preset.name}
+                <div className="flex items-center justify-between gap-1.5">
+                  <div className="text-[11px] font-semibold tracking-tight text-zinc-100 leading-tight whitespace-nowrap truncate">
+                    {preset.name}
+                  </div>
+                  {preset.proRequired && !isPro ? (
+                    <span className="text-[8.5px] font-bold uppercase px-1 py-px rounded bg-amber-500/20 text-amber-200 border border-amber-400/40 shrink-0">
+                      PRO
+                    </span>
+                  ) : null}
                 </div>
               </button>
             );
@@ -338,6 +345,10 @@ export function Sidebar({
                 max={config.simulationMode === 'hyper-rings' ? 500 : 30}
                 step={config.simulationMode === 'hyper-rings' ? 10 : 1}
                 displayValue={`${config.ringCount}`}
+                proBadge={
+                  config.simulationMode === 'hyper-rings' && !isPro ? '151–500 PRO' : undefined
+                }
+                onProBadgeClick={() => onRequirePro('hyper-rings-cap')}
                 onChange={(v) => onUpdateConfig('ringCount', v)}
               />
 

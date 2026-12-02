@@ -1,7 +1,9 @@
 import {
   Check,
   Crown,
+  Disc3,
   ExternalLink,
+  Film,
   Image as ImageIcon,
   KeyRound,
   Loader2,
@@ -28,17 +30,25 @@ interface ProModalProps {
 }
 
 const REASON_HEADLINES: Record<ProFeatureReason, { title: string; subtitle: string }> = {
+  'hyper-rings-cap': {
+    title: 'Unlock 500-Ring Hyper-Shredder Mode',
+    subtitle: 'Free plans support up to 150 rings. Go Pro to shred up to 500 rings in viral 1080p60 HD.',
+  },
+  'hd-export': {
+    title: 'Unlock Crisp 1080p60 HD Export',
+    subtitle: 'Export at 18 Mbps 1080×1920 60fps so thin neon rings stay razor-sharp on TikTok & Reels.',
+  },
   watermark: {
-    title: 'Remove the Watermark',
-    subtitle: 'Export clean, unbranded 1080×1920 videos ready for TikTok, Reels & Shorts.',
+    title: 'Remove Watermark & Outro Branding',
+    subtitle: 'Export clean, unbranded 1080×1920 videos with full creator & commercial rights.',
   },
   'custom-music': {
     title: 'Unlock Custom Music Reactive Mode',
-    subtitle: 'Upload any MP3/WAV track with the viral muffled-to-clear low-pass filter.',
+    subtitle: 'Upload any MP3/WAV track with the automatic muffled-to-clear beat-drop low-pass filter.',
   },
   'custom-image': {
     title: 'Unlock Custom Image & Logo Skins',
-    subtitle: 'Put your own faces, logos, or memes circularly cropped inside neon balls.',
+    subtitle: 'Put logos, faces, or memes circularly cropped inside glowing racing balls.',
   },
   general: {
     title: 'Upgrade to SimuReel Pro',
@@ -48,24 +58,29 @@ const REASON_HEADLINES: Record<ProFeatureReason, { title: string; subtitle: stri
 
 const PRO_BENEFITS = [
   {
-    icon: ShieldCheck,
-    title: 'Remove Watermark',
-    desc: 'Zero "Made with SimuReel" footer on your exported 1080×1920 60fps MP4s',
+    icon: Disc3,
+    title: 'Up to 500 Rings in Hyper-Rings Shredder',
+    desc: 'Go beyond the 150-ring free cap with massive 300 & 500-ring spinning-CD presets',
   },
   {
     icon: Music,
-    title: 'Custom Music Muffled-to-Clear Mode',
-    desc: 'Upload MP3/WAV tracks with reactive low-pass drop bursts & start offsets',
+    title: 'Custom Music (Reactive Beat-Drop Filter)',
+    desc: 'Upload any MP3/WAV with automatic muffled-to-clear low-pass drops & smooth outro fade',
+  },
+  {
+    icon: Film,
+    title: 'Crisp 1080p60 HD Export (18 Mbps)',
+    desc: 'Zero social-media compression blur — full 1080×1920 60fps H.264 MP4 output',
+  },
+  {
+    icon: ShieldCheck,
+    title: 'Zero Watermark & Clean Outro',
+    desc: 'Remove "Made with SimuReel" & Outro CTA with full commercial/creator rights',
   },
   {
     icon: ImageIcon,
-    title: 'Custom Image & Logo Skins',
-    desc: 'Upload any image circularly clipped inside racing balls with neon borders',
-  },
-  {
-    icon: Sparkles,
-    title: `Lifetime Access (${PRO_PRICE_LABEL} one-time)`,
-    desc: 'No monthly subscription — 100% private client-side rendering forever',
+    title: 'Custom Image Ball Skins',
+    desc: 'Upload logos, faces, or custom graphics circularly clipped with neon borders',
   },
 ];
 
@@ -120,7 +135,7 @@ export function ProModal({
 
   return (
     <div
-      className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/75 backdrop-blur-md"
+      className="fixed inset-0 z-50 flex items-center justify-center p-3 sm:p-4 bg-black/80 backdrop-blur-md"
       role="dialog"
       aria-modal="true"
       aria-labelledby="pro-modal-title"
@@ -129,7 +144,7 @@ export function ProModal({
       }}
     >
       <div
-        className="relative w-full max-w-md rounded-2xl bg-[#121217] border border-zinc-800 shadow-[0_24px_90px_rgba(0,0,0,0.9),0_0_60px_rgba(139,92,246,0.2)] overflow-hidden"
+        className="relative w-full max-w-md max-h-[94dvh] overflow-y-auto studio-scroll rounded-2xl bg-[#121217] border border-zinc-800 shadow-[0_24px_90px_rgba(0,0,0,0.92),0_0_65px_rgba(139,92,246,0.22)]"
         onClick={(e) => e.stopPropagation()}
       >
         {/* Top neon accent bar */}
@@ -146,7 +161,7 @@ export function ProModal({
           <X className="w-4 h-4" />
         </button>
 
-        <div className="p-5 sm:p-6 space-y-5">
+        <div className="p-5 sm:p-6 space-y-4">
           {isPro ? (
             <div className="space-y-4 text-center py-2">
               <div className="mx-auto w-12 h-12 rounded-2xl bg-emerald-500/15 border border-emerald-400/40 flex items-center justify-center shadow-[0_0_28px_rgba(52,211,153,0.3)]">
@@ -191,12 +206,16 @@ export function ProModal({
             </div>
           ) : (
             <>
-              {/* Header */}
-              <div className="space-y-1.5 pr-6">
-                <div className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full bg-violet-500/15 border border-violet-400/35 text-[10.5px] font-semibold uppercase tracking-wider text-violet-300">
-                  <Crown className="w-3 h-3 text-amber-300" />
-                  <span>SimuReel Pro</span>
+              {/* Prominent Lifetime Trust Badge */}
+              <div className="pr-7">
+                <div className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-emerald-500/12 border border-emerald-400/35 text-[10px] font-bold uppercase tracking-wider text-emerald-300">
+                  <Crown className="w-3 h-3 text-amber-300 shrink-0" />
+                  <span>ONE-TIME PAYMENT ({PRO_PRICE_LABEL}) &bull; LIFETIME ACCESS &bull; NO SUBSCRIPTION</span>
                 </div>
+              </div>
+
+              {/* Contextual Headline */}
+              <div className="space-y-1">
                 <h2
                   id="pro-modal-title"
                   className="text-lg font-bold text-white leading-snug"
@@ -207,18 +226,22 @@ export function ProModal({
                 <p className="text-xs text-zinc-400 leading-relaxed">{headerCopy.subtitle}</p>
               </div>
 
-              {/* Benefits List */}
-              <div className="space-y-2.5 rounded-xl bg-zinc-900/65 border border-zinc-800/90 p-3.5">
+              {/* Clean 5-Bullet Unlock Checklist */}
+              <div className="space-y-2.5 rounded-xl bg-zinc-900/70 border border-zinc-800/90 p-3.5">
                 {PRO_BENEFITS.map((item) => {
                   const Icon = item.icon;
                   return (
                     <div key={item.title} className="flex items-start gap-2.5">
                       <div className="mt-0.5 w-6 h-6 rounded-md bg-violet-500/15 border border-violet-500/30 flex items-center justify-center shrink-0">
-                        <Icon className="w-3.5 h-3.5 text-violet-300" />
+                        <Icon className="w-3.5 h-3.5 text-cyan-300" />
                       </div>
                       <div className="min-w-0">
-                        <div className="text-xs font-semibold text-zinc-100">{item.title}</div>
-                        <div className="text-[11px] text-zinc-400 leading-snug">{item.desc}</div>
+                        <div className="text-xs font-semibold text-zinc-100 leading-snug">
+                          {item.title}
+                        </div>
+                        <div className="text-[11px] text-zinc-400 leading-snug mt-0.5">
+                          {item.desc}
+                        </div>
                       </div>
                     </div>
                   );
@@ -233,7 +256,7 @@ export function ProModal({
                 className="w-full inline-flex items-center justify-center gap-2 py-2.5 px-4 rounded-xl text-xs font-bold text-white bg-gradient-to-r from-violet-600 via-fuchsia-600 to-cyan-600 hover:from-violet-500 hover:via-fuchsia-500 hover:to-cyan-500 shadow-[0_0_28px_rgba(139,92,246,0.45)] transition-all"
               >
                 <Sparkles className="w-3.5 h-3.5" />
-                <span>Get Pro License ({PRO_PRICE_LABEL})</span>
+                <span>Unlock Lifetime Pro &mdash; {PRO_PRICE_LABEL}</span>
                 <ExternalLink className="w-3.5 h-3.5 opacity-85" />
               </a>
 

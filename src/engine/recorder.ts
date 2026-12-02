@@ -1,3 +1,5 @@
+import type { ExportQuality } from '../types/simulation';
+
 export interface RecordingResult {
   blob: Blob;
   filename: string;
@@ -47,6 +49,7 @@ export class VideoRecorder {
   public start(
     canvas: HTMLCanvasElement,
     audioStream: MediaStream | null,
+    quality: ExportQuality = '1080p',
     onUnexpectedStop?: (result: RecordingResult | null) => void
   ): SupportedFormat {
     if (this.isRecording) {
@@ -71,9 +74,10 @@ export class VideoRecorder {
 
     const combinedStream = new MediaStream(tracks);
 
+    const isHd = quality === '1080p';
     const options: MediaRecorderOptions = {
-      videoBitsPerSecond: 18_000_000,
-      audioBitsPerSecond: 256_000,
+      videoBitsPerSecond: isHd ? 18_000_000 : 6_000_000,
+      audioBitsPerSecond: isHd ? 256_000 : 192_000,
     };
     if (format.mimeType) {
       options.mimeType = format.mimeType;

@@ -1,5 +1,10 @@
 export const CANVAS_WIDTH = 1080;
 export const CANVAS_HEIGHT = 1920;
+export const EXPORT_720P_WIDTH = 720;
+export const EXPORT_720P_HEIGHT = 1280;
+export const FREE_MAX_HYPER_RINGS = 150;
+
+export type ExportQuality = '720p' | '1080p';
 
 export type ColorTheme = 'rainbow' | 'cyberpunk' | 'sunset' | 'monochrome';
 
@@ -12,8 +17,8 @@ export type ScaleType =
 export type PresetId =
   | 'classic-viral'
   | 'hypnotic-slow'
-  | 'chaos-speedrun'
-  | 'hyper-rings-300';
+  | 'hyper-rings-300'
+  | 'hyper-rings-500';
 
 export type SimulationMode = 'classic' | 'hyper-rings';
 
@@ -90,6 +95,7 @@ export interface PresetDefinition {
   name: string;
   tagline: string;
   accent: string;
+  proRequired?: boolean;
   config: Partial<SimulationConfig>;
 }
 
@@ -162,13 +168,13 @@ export const DEFAULT_BALL_SKINS: BallSkinConfig[] = [
 ];
 
 export const DEFAULT_CONFIG: SimulationConfig = {
-  simulationMode: 'classic',
-  ringCount: 12,
+  simulationMode: 'hyper-rings',
+  ringCount: 150,
   rotationSpeed: 1.0,
-  gapSize: 54,
-  gravity: 1180,
+  gapSize: 44,
+  gravity: 1220,
   bounciness: 1.01,
-  ballSize: 22,
+  ballSize: 20,
   ballCount: 1,
   ballCollisions: true,
   balls: DEFAULT_BALL_SKINS.map((b) => ({ ...b })),
@@ -179,9 +185,9 @@ export const DEFAULT_CONFIG: SimulationConfig = {
   seed: 4207,
 
   colorTheme: 'rainbow',
-  ballGlow: 75,
-  trailLength: 28,
-  backgroundColor: '#06060b',
+  ballGlow: 78,
+  trailLength: 30,
+  backgroundColor: '#05050a',
   showGrid: true,
 
   audioMode: 'synth',
@@ -196,7 +202,7 @@ export const DEFAULT_CONFIG: SimulationConfig = {
   keepMusicSfx: false,
 
   showHookText: true,
-  hookText: 'Will it destroy {rings} rings?',
+  hookText: 'Can it shred {rings} rings? 🔊',
   hookFontSize: 64,
   showWatermark: true,
   showOutroCta: true,
@@ -257,40 +263,16 @@ export const PRESETS: PresetDefinition[] = [
     },
   },
   {
-    id: 'chaos-speedrun',
-    name: 'Chaos Speedrun',
-    tagline: '20 neon rings, hyper gravity & synth',
-    accent: 'from-cyan-400 via-fuchsia-500 to-rose-500',
-    config: {
-      simulationMode: 'classic',
-      ringCount: 20,
-      rotationSpeed: 1.95,
-      gapSize: 64,
-      gravity: 1850,
-      bounciness: 1.04,
-      ballSize: 18,
-      growOnBounce: true,
-      growthPerBounce: 0.85,
-      speedUpOnBounce: true,
-      colorTheme: 'cyberpunk',
-      ballGlow: 95,
-      trailLength: 36,
-      backgroundColor: '#040510',
-      showGrid: true,
-      scale: 'cyberpunk-synth',
-      hookText: 'Can it break all {rings} rings?!',
-    },
-  },
-  {
     id: 'hyper-rings-300',
     name: 'Hyper-Rings 300',
-    tagline: '300 razor-thin neon rings shredded in rapid bursts',
+    tagline: '300 neon spinning-CD rings shredded in rapid bursts',
     accent: 'from-emerald-400 via-cyan-400 to-fuchsia-500',
+    proRequired: true,
     config: {
       simulationMode: 'hyper-rings',
       ringCount: 300,
       rotationSpeed: 1.0,
-      gapSize: 48,
+      gapSize: 46,
       gravity: 1220,
       bounciness: 1.01,
       ballSize: 20,
@@ -303,6 +285,34 @@ export const PRESETS: PresetDefinition[] = [
       backgroundColor: '#05050a',
       showGrid: true,
       scale: 'c-major-pentatonic',
+      showCenterCounter: true,
+      centerCounterMode: 'remaining-rings',
+      hookText: 'Can it shred {rings} rings? 🔊',
+    },
+  },
+  {
+    id: 'hyper-rings-500',
+    name: 'Hyper-Rings 500',
+    tagline: 'Maximum 500-ring Cyberpunk shredder challenge',
+    accent: 'from-cyan-400 via-fuchsia-500 to-rose-500',
+    proRequired: true,
+    config: {
+      simulationMode: 'hyper-rings',
+      ringCount: 500,
+      rotationSpeed: 1.0,
+      gapSize: 45,
+      gravity: 1220,
+      bounciness: 1.01,
+      ballSize: 20,
+      growOnBounce: false,
+      growthPerBounce: 0.35,
+      speedUpOnBounce: true,
+      colorTheme: 'cyberpunk',
+      ballGlow: 86,
+      trailLength: 32,
+      backgroundColor: '#040510',
+      showGrid: true,
+      scale: 'cyberpunk-synth',
       showCenterCounter: true,
       centerCounterMode: 'remaining-rings',
       hookText: 'Can it shred {rings} rings? 🔊',

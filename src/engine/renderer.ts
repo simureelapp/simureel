@@ -156,7 +156,13 @@ export class CanvasRenderer {
     engine: PhysicsEngine,
     config: SimulationConfig
   ): void {
+    const scaleX = ctx.canvas.width / CANVAS_WIDTH;
+    const scaleY = ctx.canvas.height / CANVAS_HEIGHT;
+
     ctx.save();
+    if (scaleX !== 1 || scaleY !== 1) {
+      ctx.scale(scaleX, scaleY);
+    }
     ctx.imageSmoothingEnabled = true;
     ctx.imageSmoothingQuality = 'high';
 

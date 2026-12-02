@@ -14,8 +14,10 @@ import {
 import { CanvasRenderer } from './engine/renderer';
 import {
   DEFAULT_CONFIG,
+  FREE_MAX_HYPER_RINGS,
   PRESETS,
   type BallSkinConfig,
+  type ExportQuality,
   type LoadedMusicTrack,
   type PresetId,
   type SimulationConfig,
@@ -46,7 +48,8 @@ function toAudioConfig(cfg: SimulationConfig): AudioEngineConfig {
 
 export function App() {
   const [config, setConfig] = useState<SimulationConfig>(DEFAULT_CONFIG);
-  const [activePreset, setActivePreset] = useState<PresetId | null>('classic-viral');
+  const [activePreset, setActivePreset] = useState<PresetId | null>(null);
+  const [exportQuality, setExportQuality] = useState<ExportQuality>('720p');
   const [isPlaying, setIsPlaying] = useState<boolean>(true);
   const [isRecording, setIsRecording] = useState<boolean>(false);
   const [recordingSeconds, setRecordingSeconds] = useState<number>(0);
@@ -76,6 +79,7 @@ export function App() {
   const isPlayingRef = useRef<boolean>(isPlaying);
   const isRecordingRef = useRef<boolean>(isRecording);
   const isProRef = useRef<boolean>(isPro);
+  const exportQualityRef = useRef<ExportQuality>(exportQuality);
   const recordStartMsRef = useRef<number>(0);
   const toastTimeoutRef = useRef<number | null>(null);
 
@@ -105,6 +109,10 @@ export function App() {
     isProRef.current = isPro;
   }, [isPro]);
 
+  useEffect(() => {
+    exportQualityRef.current = exportQuality;
+  }, [exportQuality]);
+
   // Verify cryptographically signed server entitlement on load (never increments Gumroad uses)
   useEffect(() => {
     let cancelled = false;
@@ -113,6 +121,10 @@ export function App() {
       isProRef.current = entitlement.active;
       setIsPro(entitlement.active);
       setSavedLicenseKey(entitlement.keyHint);
+      if (entitlement.active) {
+        exportQualityRef.current = '1080p';
+        setExportQuality('1080p');
+      }
     });
     return () => {
       cancelled = true;
@@ -140,9 +152,23 @@ export function App() {
       isProRef.current = true;
       setIsPro(true);
       setSavedLicenseKey(licenseKey);
+      exportQualityRef.current = '1080p';
+      setExportQuality('1080p');
       showToast('SimuReel Pro unlocked!');
     },
     [showToast]
+  );
+
+  const handleSelectExportQuality = useCallback(
+    (nextQuality: ExportQuality) => {
+      if (nextQuality === '1080p' && !isProRef.current) {
+        openProModal('hd-export');
+        return;
+      }
+      exportQualityRef.current = nextQuality;
+      setExportQuality(nextQuality);
+    },
+    [openProModal]
   );
 
   const stopRecordingAndDownload = useCallback(async () => {
@@ -288,16 +314,35 @@ export function App() {
         return;
       }
 
+      let resolvedValue = value;
+      if (
+        key === 'ringCount' &&
+        configRef.current.simulationMode === 'hyper-rings' &&
+        !isProRef.current &&
+        (value as number) > FREE_MAX_HYPER_RINGS
+      ) {
+        openProModal('hyper-rings-cap');
+        if (configRef.current.ringCount >= FREE_MAX_HYPER_RINGS) {
+          return;
+        }
+        resolvedValue = FREE_MAX_HYPER_RINGS as SimulationConfig[K];
+      }
+
       void audioRef.current?.ensureReady();
 
       setConfig((prev) => {
-        const next = { ...prev, [key]: value };
+        const next = { ...prev, [key]: resolvedValue };
 
         // Smart defaults when switching between Classic Escape and Hyper-Rings Shredder
         if (key === 'simulationMode') {
-          if (value === 'hyper-rings') {
-            if (next.ringCount < 50) next.ringCount = 300;
-            next.gapSize = 48;
+          if (resolvedValue === 'hyper-rings') {
+            if (isProRef.current) {
+              if (next.ringCount < 50) next.ringCount = 300;
+              next.gapSize = 48;
+            } else {
+              next.ringCount = FREE_MAX_HYPER_RINGS;
+              next.gapSize = 44;
+            }
             next.showCenterCounter = true;
             next.centerCounterMode = 'remaining-rings';
           } else {
@@ -445,32 +490,40 @@ export function App() {
     });
   }, []);
 
-  const handleApplyPreset = useCallback((presetId: PresetId) => {
-    const preset = PRESETS.find((p) => p.id === presetId);
-    if (!preset) return;
+  const handleApplyPreset = useCallback(
+    (presetId: PresetId) => {
+      const preset = PRESETS.find((p) => p.id === presetId);
+      if (!preset) return;
 
-    void audioRef.current?.ensureReady();
+      if (preset.proRequired && !isProRef.current) {
+        openProModal('hyper-rings-cap');
+        return;
+      }
 
-    setConfig((prev) => {
-      const next: SimulationConfig = {
-        ...prev,
-        ...preset.config,
-      };
-      configRef.current = next;
-      engineRef.current?.reset(next);
-      audioRef.current?.resetSequence();
-      if (next.audioMode === 'music' && audioRef.current?.hasLoadedMusic()) {
-        audioRef.current.restartMusicFromOffset(next.musicStartOffset);
-      }
-      if (engineRef.current) {
-        setStats(engineRef.current.getStats());
-      }
-      return next;
-    });
-    setActivePreset(presetId);
-    isPlayingRef.current = true;
-    setIsPlaying(true);
-  }, []);
+      void audioRef.current?.ensureReady();
+
+      setConfig((prev) => {
+        const next: SimulationConfig = {
+          ...prev,
+          ...preset.config,
+        };
+        configRef.current = next;
+        engineRef.current?.reset(next);
+        audioRef.current?.resetSequence();
+        if (next.audioMode === 'music' && audioRef.current?.hasLoadedMusic()) {
+          audioRef.current.restartMusicFromOffset(next.musicStartOffset);
+        }
+        if (engineRef.current) {
+          setStats(engineRef.current.getStats());
+        }
+        return next;
+      });
+      setActivePreset(presetId);
+      isPlayingRef.current = true;
+      setIsPlaying(true);
+    },
+    [openProModal]
+  );
 
   const handleTogglePlay = useCallback(() => {
     if (isRecordingRef.current) return;
@@ -551,10 +604,20 @@ export function App() {
 
     await audio.ensureReady();
     const cfg = configRef.current;
-    const exportCfg =
-      !isProRef.current && (!cfg.showWatermark || !cfg.showOutroCta)
-        ? { ...cfg, showWatermark: true, showOutroCta: true }
-        : cfg;
+    const isProUser = isProRef.current;
+    const effectiveQuality: ExportQuality = isProUser ? exportQualityRef.current : '720p';
+    const clampedRingCount =
+      !isProUser && cfg.simulationMode === 'hyper-rings'
+        ? Math.min(cfg.ringCount, FREE_MAX_HYPER_RINGS)
+        : cfg.ringCount;
+    const exportCfg = !isProUser
+      ? {
+          ...cfg,
+          ringCount: clampedRingCount,
+          showWatermark: true,
+          showOutroCta: true,
+        }
+      : cfg;
     audio.setConfig(toAudioConfig(exportCfg));
     audio.resetSequence();
 
@@ -568,7 +631,7 @@ export function App() {
 
     try {
       const audioStream = audio.getMediaStream();
-      recorder.start(canvas, audioStream, (result) => {
+      recorder.start(canvas, audioStream, effectiveQuality, (result) => {
         isRecordingRef.current = false;
         setIsRecording(false);
         setRecordingSeconds(0);
@@ -626,6 +689,8 @@ export function App() {
     return () => window.removeEventListener('keydown', onKeyDown);
   }, [handleRandomizeSeed, handleReset, handleTogglePlay, proModalOpen]);
 
+  const effectiveExportQuality: ExportQuality = isPro ? exportQuality : '720p';
+
   return (
     <div className="h-[100dvh] w-screen flex flex-col bg-[#09090b] text-zinc-100 overflow-hidden">
       <TopBar
@@ -633,7 +698,9 @@ export function App() {
         recordingSeconds={recordingSeconds}
         exportMessage={exportMessage}
         exportFormatLabel={exportFormatLabel}
+        exportQuality={effectiveExportQuality}
         isPro={isPro}
+        onSelectExportQuality={handleSelectExportQuality}
         onOpenPro={() => openProModal('general')}
         onStartRecord={() => void handleStartRecord()}
         onStopRecord={() => void stopRecordingAndDownload()}
@@ -661,6 +728,7 @@ export function App() {
           stats={stats}
           isPlaying={isPlaying}
           isRecording={isRecording}
+          exportQuality={effectiveExportQuality}
           seed={config.seed}
           onTogglePlay={handleTogglePlay}
           onReset={handleReset}
