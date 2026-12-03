@@ -6,6 +6,7 @@ export type ProFeatureReason =
   | 'custom-music'
   | 'custom-image'
   | 'hyper-rings-cap'
+  | 'blade-tiers-cap'
   | 'hd-export'
   | 'general';
 

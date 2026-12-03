@@ -34,9 +34,13 @@ const REASON_HEADLINES: Record<ProFeatureReason, { title: string; subtitle: stri
     title: 'Unlock 500-Ring Hyper-Shredder Mode',
     subtitle: 'Free plans support up to 150 rings. Go Pro to shred up to 500 rings in viral 1080p60 HD.',
   },
+  'blade-tiers-cap': {
+    title: 'Unlock Full 10-Tier Blade vs. Strings',
+    subtitle: 'Free plans support up to 3 color tiers (24 strings). Go Pro to slice through up to 10 neon tiers (80 strings) in 1080p60 HD.',
+  },
   'hd-export': {
     title: 'Unlock Crisp 1080p60 HD Export',
-    subtitle: 'Export at 18 Mbps 1080×1920 60fps so thin neon rings stay razor-sharp on TikTok & Reels.',
+    subtitle: 'Export at 18 Mbps 1080×1920 60fps so thin neon rings & laser strings stay razor-sharp on TikTok & Reels.',
   },
   watermark: {
     title: 'Remove Watermark & Outro Branding',
@@ -59,8 +63,8 @@ const REASON_HEADLINES: Record<ProFeatureReason, { title: string; subtitle: stri
 const PRO_BENEFITS = [
   {
     icon: Disc3,
-    title: 'Up to 500 Rings in Hyper-Rings Shredder',
-    desc: 'Go beyond the 150-ring free cap with massive 300 & 500-ring spinning-CD presets',
+    title: 'Up to 500 Rings & 10 Blade Tiers (80 Strings)',
+    desc: 'Go beyond free caps with massive 500-ring shredders & 10-tier Blade vs. Strings runs',
   },
   {
     icon: Music,

@@ -1,7 +1,9 @@
 import {
+  BLADE_STRINGS_PER_TIER,
   CANVAS_HEIGHT,
   CANVAS_WIDTH,
   DEFAULT_BALL_SKINS,
+  getBladeTierColor,
   getRingColor,
   type BallSkinType,
   type SimulationConfig,
@@ -9,8 +11,14 @@ import {
 
 export const CENTER_X = CANVAS_WIDTH / 2;
 export const CENTER_Y = Math.round(CANVAS_HEIGHT * 0.515); // 989px — leaves clean room for top hook text
+export const BLADE_LEFT_X = 48;
+export const BLADE_RIGHT_X = CANVAS_WIDTH - 48; // 1032px
 export const DEFAULT_OUTRO_DURATION = 2.0; // seconds after final ring breaks
 const OUTRO_BURST_INTERVAL = 1.2; // periodic celebratory spark bursts during outro
+const BLADE_FIRST_STRING_Y = 720;
+const BLADE_STRING_SPACING = 24;
+const BLADE_TIER_GAP = 56;
+const BLADE_BASE_LENGTH = 172;
 
 const FIXED_DT = 1 / 240;
 const MAX_FRAME_DT = 0.05;
@@ -104,9 +112,93 @@ export interface ShatterEvent {
   ringHue: number;
 }
 
+export interface ElasticString {
+  id: number;
+  tierIndex: number;
+  indexInTier: number;
+  y: number;
+  color: string;
+  glowColor: string;
+  hue: number;
+  bendY: number;
+  bendVel: number;
+  bendX: number;
+  cut: boolean;
+  cutX: number;
+  cutTime: number;
+  leftWhipY: number;
+  rightWhipY: number;
+  leftWhipVel: number;
+  rightWhipVel: number;
+  flash: number;
+}
+
+export interface BladeTrailSample {
+  tipX: number;
+  tipY: number;
+  baseX: number;
+  baseY: number;
+  color: string;
+}
+
+export interface NeonBlade {
+  x: number;
+  y: number;
+  vx: number;
+  vy: number;
+  angle: number; // radians; 0 = right, +PI/2 = straight down
+  angularVelocity: number; // rad/s
+  baseLength: number;
+  length: number;
+  level: number;
+  color: string;
+  glowColor: string;
+  hue: number;
+  hitFlash: number;
+  levelUpPulse: number;
+  trail: BladeTrailSample[];
+}
+
+export interface LevelUpBanner {
+  level: number;
+  color: string;
+  timer: number;
+  maxTimer: number;
+}
+
+export interface BladeBounceEvent {
+  pan: number;
+  intensity: number;
+  stringHue: number;
+  tierIndex: number;
+  remainingStrings: number;
+  totalStrings: number;
+}
+
+export interface BladeSliceEvent {
+  stringIndex: number;
+  cutStrings: number;
+  totalStrings: number;
+  tierIndex: number;
+  pan: number;
+  isFinal: boolean;
+  stringHue: number;
+  comboCount: number;
+}
+
+export interface BladeLevelUpEvent {
+  level: number;
+  tierIndex: number;
+  pan: number;
+  color: string;
+}
+
 export interface PhysicsCallbacks {
   onBounce?: (event: BounceEvent) => void;
   onShatter?: (event: ShatterEvent) => void;
+  onBladeBounce?: (event: BladeBounceEvent) => void;
+  onBladeSlice?: (event: BladeSliceEvent) => void;
+  onBladeLevelUp?: (event: BladeLevelUpEvent) => void;
   onOutroFadeStart?: (fadeDurationSeconds: number) => void;
   onEscapeHoldComplete?: () => void;
 }
@@ -149,9 +241,13 @@ function shortestAngleDiff(a: number, b: number): number {
 export class PhysicsEngine {
   public rings: Ring[] = [];
   public balls: Ball[] = [];
+  public elasticStrings: ElasticString[] = [];
+  public blade: NeonBlade | null = null;
   public particles: Particle[] = [];
   public shockwaves: Shockwave[] = [];
   public activeRingIndex = 0;
+  public activeStringIndex = 0;
+  public cutStringsCount = 0;
   public bounceCount = 0;
   public elapsedTime = 0;
   public escapedAll = false;
@@ -163,6 +259,9 @@ export class PhysicsEngine {
   public counterPop = 0;
   public cameraScale = 1;
   public targetCameraScale = 1;
+  public cameraY = 0;
+  public targetCameraY = 0;
+  public levelUpBanner: LevelUpBanner | null = null;
 
   private config: SimulationConfig;
   private callbacks: PhysicsCallbacks;
@@ -170,6 +269,9 @@ export class PhysicsEngine {
   private accumulator = 0;
   private trailTimer = 0;
   private bounceAudioCooldown = 0;
+  private bladeBounceCooldown = 0;
+  private bladeSliceCombo = 0;
+  private timeSinceLastBladeSlice = 0;
   private completionNotified = false;
   private counterFloat = 0;
   private clarityCountdownTimeLeft = 0;
@@ -223,14 +325,39 @@ export class PhysicsEngine {
       ring.angularVelocity = ring.baseSpeedFactor * nextConfig.rotationSpeed * ring.direction;
     }
 
+    // Live-sync Blade vs. Strings tier colors & trail length
+    if (nextConfig.simulationMode === 'blade-strings' && this.elasticStrings.length > 0) {
+      const totalTiers = Math.max(1, Math.min(10, Math.round(nextConfig.bladeTiers)));
+      for (const s of this.elasticStrings) {
+        const tc = getBladeTierColor(nextConfig.colorTheme, s.tierIndex, totalTiers);
+        s.color = tc.stroke;
+        s.glowColor = tc.glow;
+        s.hue = tc.hue;
+      }
+      if (this.blade) {
+        const activeTier = Math.min(totalTiers - 1, Math.max(0, this.blade.level - 1));
+        const tc = getBladeTierColor(nextConfig.colorTheme, activeTier, totalTiers);
+        this.blade.color = tc.stroke;
+        this.blade.glowColor = tc.glow;
+        this.blade.hue = tc.hue;
+        if (nextConfig.trailLength < this.blade.trail.length) {
+          this.blade.trail = this.blade.trail.slice(this.blade.trail.length - nextConfig.trailLength);
+        }
+      }
+    }
+
     // Live-sync center counter mode or custom starting value
     if (
       prev.centerCounterMode !== nextConfig.centerCounterMode ||
       prev.customCountdownStart !== nextConfig.customCountdownStart
     ) {
+      const remainingItems =
+        nextConfig.simulationMode === 'blade-strings'
+          ? Math.max(0, this.elasticStrings.length - this.cutStringsCount)
+          : Math.max(0, this.rings.length - this.activeRingIndex);
       this.counterFloat =
         nextConfig.centerCounterMode === 'remaining-rings'
-          ? Math.max(0, this.rings.length - this.activeRingIndex)
+          ? remainingItems
           : Math.max(0, Math.round(nextConfig.customCountdownStart));
       this.counterValue = Math.round(this.counterFloat);
       this.clarityCountdownTimeLeft = 0;
@@ -246,13 +373,11 @@ export class PhysicsEngine {
     const cfg = this.config;
     this.rng = createMulberry32(cfg.seed);
 
-    this.rings = this.buildRings(cfg);
-    this.cameraScale = this.computeTargetCameraScale(cfg, 0);
-    this.targetCameraScale = this.cameraScale;
-    this.balls = this.createInitialBalls(cfg, this.rings[0]);
     this.particles = [];
     this.shockwaves = [];
     this.activeRingIndex = 0;
+    this.activeStringIndex = 0;
+    this.cutStringsCount = 0;
     this.bounceCount = 0;
     this.elapsedTime = 0;
     this.escapedAll = false;
@@ -263,24 +388,55 @@ export class PhysicsEngine {
     this.accumulator = 0;
     this.trailTimer = 0;
     this.bounceAudioCooldown = 0;
+    this.bladeBounceCooldown = 0;
+    this.bladeSliceCombo = 0;
+    this.timeSinceLastBladeSlice = 0;
     this.screenShake = 0;
+    this.levelUpBanner = null;
+    this.outroBurstTimer = 0;
+    this.outroFadeTriggered = false;
+    this.timeSinceLastShatter = 0;
+    this.clarityCountdownTimeLeft = 0;
+    this.clarityCountdownRate = 0;
+    this.counterPop = 0;
+
+    if (cfg.simulationMode === 'blade-strings') {
+      this.rings = [];
+      this.balls = [];
+      this.cameraScale = 1;
+      this.targetCameraScale = 1;
+      this.elasticStrings = this.buildElasticStrings(cfg);
+      this.blade = this.createInitialBlade(cfg);
+      this.cameraY = 0;
+      this.targetCameraY = 0;
+      this.counterFloat =
+        cfg.centerCounterMode === 'remaining-rings'
+          ? this.elasticStrings.length
+          : Math.max(0, Math.round(cfg.customCountdownStart));
+      this.counterValue = Math.round(this.counterFloat);
+      return;
+    }
+
+    this.elasticStrings = [];
+    this.blade = null;
+    this.cameraY = 0;
+    this.targetCameraY = 0;
+    this.rings = this.buildRings(cfg);
+    this.cameraScale = this.computeTargetCameraScale(cfg, 0);
+    this.targetCameraScale = this.cameraScale;
+    this.balls = this.createInitialBalls(cfg, this.rings[0]);
     this.counterFloat =
       cfg.centerCounterMode === 'remaining-rings'
         ? this.rings.length
         : Math.max(0, Math.round(cfg.customCountdownStart));
     this.counterValue = Math.round(this.counterFloat);
-    this.clarityCountdownTimeLeft = 0;
-    this.clarityCountdownRate = 0;
-    this.counterPop = 0;
-    this.outroBurstTimer = 0;
-    this.outroFadeTriggered = false;
-    this.timeSinceLastShatter = 0;
   }
 
   public getStats(): SimulationStats {
+    const isBlade = this.config.simulationMode === 'blade-strings';
     return {
-      escapedRings: this.activeRingIndex,
-      totalRings: this.rings.length,
+      escapedRings: isBlade ? this.cutStringsCount : this.activeRingIndex,
+      totalRings: isBlade ? this.elasticStrings.length : this.rings.length,
       bounceCount: this.bounceCount,
       elapsedTime: this.elapsedTime,
       escapedAll: this.escapedAll,
@@ -472,22 +628,43 @@ export class PhysicsEngine {
       steps++;
     }
 
-    // Record per-ball motion trail at ~120Hz cadence
+    // Record per-ball or blade motion trail at ~120Hz cadence
     this.trailTimer += dt;
     if (this.trailTimer >= 1 / 120) {
       this.trailTimer = 0;
-      for (const ball of this.balls) {
-        if (this.config.trailLength > 0) {
-          ball.trail.push({
-            x: ball.x,
-            y: ball.y,
-            radius: ball.radius,
+      if (this.config.simulationMode === 'blade-strings' && this.blade) {
+        const maxTrail = Math.max(0, Math.min(36, this.config.trailLength));
+        if (maxTrail > 0) {
+          const b = this.blade;
+          const cos = Math.cos(b.angle);
+          const sin = Math.sin(b.angle);
+          b.trail.push({
+            tipX: b.x + cos * (b.length * 0.56),
+            tipY: b.y + sin * (b.length * 0.56),
+            baseX: b.x - cos * (b.length * 0.14),
+            baseY: b.y - sin * (b.length * 0.14),
+            color: b.color,
           });
-          while (ball.trail.length > this.config.trailLength) {
-            ball.trail.shift();
+          while (b.trail.length > maxTrail) {
+            b.trail.shift();
           }
-        } else if (ball.trail.length > 0) {
-          ball.trail.length = 0;
+        } else if (this.blade.trail.length > 0) {
+          this.blade.trail.length = 0;
+        }
+      } else {
+        for (const ball of this.balls) {
+          if (this.config.trailLength > 0) {
+            ball.trail.push({
+              x: ball.x,
+              y: ball.y,
+              radius: ball.radius,
+            });
+            while (ball.trail.length > this.config.trailLength) {
+              ball.trail.shift();
+            }
+          } else if (ball.trail.length > 0) {
+            ball.trail.length = 0;
+          }
         }
       }
     }
@@ -495,7 +672,605 @@ export class PhysicsEngine {
     this.updateEffects(dt);
   }
 
+  private buildElasticStrings(cfg: SimulationConfig): ElasticString[] {
+    const tiers = Math.max(1, Math.min(10, Math.round(cfg.bladeTiers || 6)));
+    const perTier = Math.max(4, Math.min(12, Math.round(cfg.stringsPerTier || BLADE_STRINGS_PER_TIER)));
+    const strings: ElasticString[] = [];
+    let y = BLADE_FIRST_STRING_Y;
+    let id = 0;
+
+    for (let t = 0; t < tiers; t++) {
+      const tc = getBladeTierColor(cfg.colorTheme, t, tiers);
+      for (let i = 0; i < perTier; i++) {
+        strings.push({
+          id: id++,
+          tierIndex: t,
+          indexInTier: i,
+          y,
+          color: tc.stroke,
+          glowColor: tc.glow,
+          hue: tc.hue,
+          bendY: 0,
+          bendVel: 0,
+          bendX: CENTER_X,
+          cut: false,
+          cutX: CENTER_X,
+          cutTime: 0,
+          leftWhipY: 0,
+          rightWhipY: 0,
+          leftWhipVel: 0,
+          rightWhipVel: 0,
+          flash: 0,
+        });
+        y += BLADE_STRING_SPACING;
+      }
+      y += BLADE_TIER_GAP;
+    }
+
+    return strings;
+  }
+
+  private createInitialBlade(cfg: SimulationConfig): NeonBlade {
+    const tiers = Math.max(1, Math.min(10, Math.round(cfg.bladeTiers || 6)));
+    const tc = getBladeTierColor(cfg.colorTheme, 0, tiers);
+    const dir = this.rng() < 0.5 ? -1 : 1;
+    return {
+      x: CENTER_X + (this.rng() - 0.5) * 140,
+      y: 430,
+      vx: dir * (130 + this.rng() * 120),
+      vy: 90,
+      angle: Math.PI * 0.5 + dir * (0.55 + this.rng() * 0.65),
+      angularVelocity: -dir * (3.6 + this.rng() * 2.4),
+      baseLength: BLADE_BASE_LENGTH,
+      length: BLADE_BASE_LENGTH,
+      level: 1,
+      color: tc.stroke,
+      glowColor: tc.glow,
+      hue: tc.hue,
+      hitFlash: 0,
+      levelUpPulse: 0,
+      trail: [],
+    };
+  }
+
+  private stepBladeStringsPhysics(dt: number): void {
+    const blade = this.blade;
+    if (!blade) return;
+
+    if (!this.completed) {
+      this.elapsedTime += dt;
+    }
+    if (!this.escapedAll) {
+      this.timeSinceLastBladeSlice += dt;
+    }
+    if (this.bladeBounceCooldown > 0) {
+      this.bladeBounceCooldown = Math.max(0, this.bladeBounceCooldown - dt);
+    }
+    if (blade.hitFlash > 0) {
+      blade.hitFlash = Math.max(0, blade.hitFlash - dt * 6);
+    }
+    if (blade.levelUpPulse > 0) {
+      blade.levelUpPulse = Math.max(0, blade.levelUpPulse - dt * 1.8);
+    }
+    if (this.levelUpBanner) {
+      this.levelUpBanner.timer -= dt;
+      if (this.levelUpBanner.timer <= 0) {
+        this.levelUpBanner = null;
+      }
+    }
+
+    // 1. Update elastic string harmonic oscillators & severed whip recoil
+    const stiffness = 220;
+    const damping = 10.5;
+    for (let i = 0; i < this.elasticStrings.length; i++) {
+      const s = this.elasticStrings[i];
+      if (s.flash > 0) {
+        s.flash = Math.max(0, s.flash - dt * 5.2);
+      }
+      if (s.cut) {
+        if (s.cutTime < 0.7) {
+          s.cutTime += dt;
+          s.leftWhipVel += (-180 * s.leftWhipY - 9 * s.leftWhipVel) * dt;
+          s.rightWhipVel += (-180 * s.rightWhipY - 9 * s.rightWhipVel) * dt;
+          s.leftWhipY += s.leftWhipVel * dt;
+          s.rightWhipY += s.rightWhipVel * dt;
+        }
+      } else if (Math.abs(s.bendY) > 0.05 || Math.abs(s.bendVel) > 0.05) {
+        s.bendVel += (-stiffness * s.bendY - damping * s.bendVel) * dt;
+        s.bendY += s.bendVel * dt;
+        s.bendX += (CENTER_X - s.bendX) * Math.min(1, dt * 4.2);
+      } else {
+        s.bendY = 0;
+        s.bendVel = 0;
+      }
+    }
+
+    // 2. Integrate blade rigid-body motion
+    const gravity = Math.max(450, this.config.gravity);
+    const gravityScale = this.escapedAll ? 0.28 : 1;
+    blade.vy += gravity * gravityScale * dt;
+    blade.x += blade.vx * dt;
+    blade.y += blade.vy * dt;
+    blade.angle = normalizeAngle(blade.angle + blade.angularVelocity * dt);
+
+    // Subtle aerodynamic damping on extreme spin only
+    const maxOmega = 12.2;
+    if (Math.abs(blade.angularVelocity) > maxOmega) {
+      blade.angularVelocity = Math.sign(blade.angularVelocity) * maxOmega;
+    }
+
+    // 3. Side wall bounces (x = BLADE_LEFT_X and x = BLADE_RIGHT_X)
+    const tipOffset = blade.length * 0.56;
+    const hiltOffset = blade.length * 0.44;
+    const cosA = Math.cos(blade.angle);
+    const sinA = Math.sin(blade.angle);
+    let tipX = blade.x + cosA * tipOffset;
+    let tipY = blade.y + sinA * tipOffset;
+    let hiltX = blade.x - cosA * hiltOffset;
+    let hiltY = blade.y - sinA * hiltOffset;
+
+    const minX = Math.min(tipX, hiltX);
+    const maxX = Math.max(tipX, hiltX);
+    const leftBound = BLADE_LEFT_X + 12;
+    const rightBound = BLADE_RIGHT_X - 12;
+
+    if (minX < leftBound) {
+      blade.x += leftBound - minX;
+      blade.vx = Math.max(150, Math.abs(blade.vx) * 0.86);
+      blade.angularVelocity += (sinA >= 0 ? -1.4 : 1.4);
+      blade.hitFlash = Math.max(blade.hitFlash, 0.45);
+      this.spawnBounceSparks(BLADE_LEFT_X + 4, blade.y, 1, 0, blade.color, 0.42);
+      tipX = blade.x + cosA * tipOffset;
+      hiltX = blade.x - cosA * hiltOffset;
+    } else if (maxX > rightBound) {
+      blade.x -= maxX - rightBound;
+      blade.vx = -Math.max(150, Math.abs(blade.vx) * 0.86);
+      blade.angularVelocity += (sinA >= 0 ? 1.4 : -1.4);
+      blade.hitFlash = Math.max(blade.hitFlash, 0.45);
+      this.spawnBounceSparks(BLADE_RIGHT_X - 4, blade.y, -1, 0, blade.color, 0.42);
+      tipX = blade.x + cosA * tipOffset;
+      hiltX = blade.x - cosA * hiltOffset;
+    }
+
+    // 4. Slice vs. Trampoline Bounce against active strings
+    if (!this.escapedAll && this.activeStringIndex < this.elasticStrings.length && blade.vy > 0) {
+      let checks = 0;
+      const maxChecks = 6;
+
+      while (
+        !this.escapedAll &&
+        this.activeStringIndex < this.elasticStrings.length &&
+        checks < maxChecks
+      ) {
+        checks++;
+        const s = this.elasticStrings[this.activeStringIndex];
+        if (s.cut) {
+          this.activeStringIndex++;
+          continue;
+        }
+
+        const cA = Math.cos(blade.angle);
+        const sA = Math.sin(blade.angle);
+        tipX = blade.x + cA * tipOffset;
+        tipY = blade.y + sA * tipOffset;
+        hiltX = blade.x - cA * hiltOffset;
+        hiltY = blade.y - sA * hiltOffset;
+
+        const lowestY = Math.max(tipY, hiltY, blade.y + 18);
+        const stringHitY = s.y + Math.max(0, s.bendY * 0.25);
+        if (lowestY < stringHitY - 4) {
+          break;
+        }
+
+        const tipAngleDiff = Math.abs(shortestAngleDiff(blade.angle, Math.PI * 0.5));
+        const sliceConeRad = (58 * Math.PI) / 180;
+        const isTipFirst = tipAngleDiff <= sliceConeRad && tipY >= hiltY - 12 && tipY >= s.y - 8;
+        const canSlice = isTipFirst && blade.vy > 180;
+
+        if (canSlice) {
+          this.sliceElasticString(s, blade, tipX);
+          continue;
+        }
+
+        // Trampoline bounce (flat, sideways, handle-first, or too slow to cut)
+        if (this.bladeBounceCooldown <= 0) {
+          this.handleBladeTrampolineBounce(s, blade, tipX, tipY, hiltX, hiltY, lowestY, gravity);
+        }
+        break;
+      }
+    } else if (this.escapedAll) {
+      // Keep blade gracefully floating & flipping inside visible screen during 6s Victory Outro
+      const topLimit = this.cameraY + 340;
+      const bottomLimit = this.cameraY + 1460;
+      if (blade.y < topLimit) {
+        blade.y = topLimit;
+        blade.vy = Math.abs(blade.vy) * 0.82;
+      } else if (blade.y > bottomLimit) {
+        blade.y = bottomLimit;
+        blade.vy = -Math.max(360, Math.abs(blade.vy) * 0.88);
+        blade.angularVelocity = (blade.angularVelocity >= 0 ? 1 : -1) * Math.max(3.4, Math.abs(blade.angularVelocity));
+      }
+    }
+
+    // 5. Smooth vertical camera follow (frames soaring blade flips AND upcoming colorful string tiers)
+    const activeString =
+      this.elasticStrings[Math.min(this.activeStringIndex, Math.max(0, this.elasticStrings.length - 1))];
+    const baseStringCamY = activeString ? Math.max(0, activeString.y - 860) : this.cameraY;
+    const bladeTopPull = blade.y - 430;
+    const bladeBottomPull = blade.y - 1220;
+    let desiredCamY = baseStringCamY;
+    if (bladeTopPull < desiredCamY) {
+      desiredCamY = Math.max(0, bladeTopPull);
+    } else if (bladeBottomPull > desiredCamY) {
+      desiredCamY = bladeBottomPull;
+    }
+    this.targetCameraY = Math.max(0, desiredCamY);
+    const camLerp = 1 - Math.pow(1 - 0.095, dt * 60);
+    this.cameraY += (this.targetCameraY - this.cameraY) * camLerp;
+
+    // 6. Track configurable Outro Duration & celebratory spark bursts after final string snaps
+    if (this.escapedAll && !this.completed) {
+      this.escapeHoldTimer += dt;
+      this.outroBurstTimer += dt;
+
+      if (this.outroBurstTimer >= OUTRO_BURST_INTERVAL) {
+        this.outroBurstTimer -= OUTRO_BURST_INTERVAL;
+        this.spawnBladeOutroPulseBurst();
+      }
+
+      const outroTarget = Math.max(1.5, this.config.outroDuration || 6.0);
+      const fadeDuration = Math.min(1.8, outroTarget * 0.65);
+      if (
+        !this.outroFadeTriggered &&
+        this.escapeHoldTimer >= Math.max(0, outroTarget - fadeDuration)
+      ) {
+        this.outroFadeTriggered = true;
+        this.callbacks.onOutroFadeStart?.(fadeDuration);
+      }
+
+      if (this.escapeHoldTimer >= outroTarget) {
+        this.completed = true;
+        if (!this.completionNotified) {
+          this.completionNotified = true;
+          this.callbacks.onEscapeHoldComplete?.();
+        }
+      }
+    }
+  }
+
+  private sliceElasticString(s: ElasticString, blade: NeonBlade, tipX: number): void {
+    const cutX = Math.max(BLADE_LEFT_X + 24, Math.min(BLADE_RIGHT_X - 24, tipX));
+    s.cut = true;
+    s.cutX = cutX;
+    s.cutTime = 0;
+    s.leftWhipY = s.bendY;
+    s.rightWhipY = s.bendY;
+    s.leftWhipVel = -(220 + Math.abs(blade.vy) * 0.22);
+    s.rightWhipVel = -(220 + Math.abs(blade.vy) * 0.22);
+    s.flash = 1;
+
+    this.cutStringsCount++;
+    this.bladeSliceCombo++;
+    this.timeSinceLastBladeSlice = 0;
+
+    while (
+      this.activeStringIndex < this.elasticStrings.length &&
+      this.elasticStrings[this.activeStringIndex].cut
+    ) {
+      this.activeStringIndex++;
+    }
+
+    // Natural slicing drag: lets fast vertical dives slice 2-5 strings in a burst before slowing/deflecting
+    blade.vy = blade.vy * 0.80 - 44;
+    blade.vx *= 0.94;
+    const tiltTorque = Math.sin(blade.angle - Math.PI * 0.5) * 3.1;
+    blade.angularVelocity += tiltTorque + (this.rng() - 0.5) * 2.1;
+    blade.hitFlash = 0.85;
+
+    const totalStrings = this.elasticStrings.length;
+    const remainingStrings = Math.max(0, totalStrings - this.cutStringsCount);
+    const isFinal = remainingStrings === 0;
+    const pan = Math.max(-0.85, Math.min(0.85, (cutX - CENTER_X) / (CANVAS_WIDTH * 0.45)));
+
+    // Update counter
+    if (this.config.centerCounterMode === 'remaining-rings') {
+      this.counterFloat = remainingStrings;
+      this.counterValue = remainingStrings;
+      this.counterPop = 1;
+    } else if (isFinal) {
+      this.counterFloat = 0;
+      this.counterValue = 0;
+      this.counterPop = 1;
+    } else {
+      const targetDecrease = this.counterFloat / Math.max(1, remainingStrings + 1);
+      this.counterFloat = Math.max(0, this.counterFloat - targetDecrease);
+      this.counterValue = Math.round(this.counterFloat);
+      this.counterPop = 0.85;
+    }
+
+    // Crisp horizontal neon slice sparks at cut point
+    const sparkCount = isFinal ? 36 : 16;
+    for (let i = 0; i < sparkCount; i++) {
+      const goRight = i % 2 === 0;
+      const baseAngle = goRight ? 0 : Math.PI;
+      const angle = baseAngle + (this.rng() - 0.5) * 1.35;
+      const speed = 180 + this.rng() * 540;
+      const maxLife = 0.28 + this.rng() * 0.36;
+      this.pushParticle({
+        x: cutX,
+        y: s.y,
+        vx: Math.cos(angle) * speed,
+        vy: Math.sin(angle) * speed - 60,
+        size: 3 + this.rng() * 4.5,
+        color: i % 3 === 0 ? '#ffffff' : s.color,
+        alpha: 1,
+        life: maxLife,
+        maxLife,
+        kind: i % 4 === 0 ? 'shard' : 'spark',
+        rotation: angle,
+        vRot: (this.rng() - 0.5) * 14,
+        length: 12 + this.rng() * 14,
+      });
+    }
+
+    this.screenShake = Math.max(this.screenShake, isFinal ? 12 : 3.2);
+
+    // Check Tier Completion -> LEVEL UP evolution!
+    if (!isFinal) {
+      const nextString = this.elasticStrings[this.activeStringIndex];
+      if (nextString && nextString.tierIndex > s.tierIndex) {
+        const totalTiers = Math.max(1, Math.min(10, Math.round(this.config.bladeTiers || 6)));
+        const nextTierColor = getBladeTierColor(
+          this.config.colorTheme,
+          nextString.tierIndex,
+          totalTiers
+        );
+        blade.level += 1;
+        blade.length = blade.baseLength * Math.min(1.48, 1 + (blade.level - 1) * 0.06);
+        blade.color = nextTierColor.stroke;
+        blade.glowColor = nextTierColor.glow;
+        blade.hue = nextTierColor.hue;
+        blade.levelUpPulse = 1;
+        this.levelUpBanner = {
+          level: blade.level,
+          color: nextTierColor.stroke,
+          timer: 1.45,
+          maxTimer: 1.45,
+        };
+        this.screenShake = Math.max(this.screenShake, 7.5);
+
+        this.shockwaves.push({
+          x: blade.x,
+          y: blade.y,
+          radius: 36,
+          maxRadius: 420,
+          color: nextTierColor.stroke,
+          alpha: 0.95,
+          lineWidth: 6,
+        });
+
+        for (let i = 0; i < 28; i++) {
+          const a = (i / 28) * Math.PI * 2 + (this.rng() - 0.5) * 0.15;
+          const spd = 220 + this.rng() * 460;
+          const life = 0.45 + this.rng() * 0.45;
+          this.pushParticle({
+            x: blade.x,
+            y: blade.y,
+            vx: Math.cos(a) * spd,
+            vy: Math.sin(a) * spd,
+            size: 3.5 + this.rng() * 4.5,
+            color: i % 3 === 0 ? '#ffffff' : nextTierColor.stroke,
+            alpha: 1,
+            life,
+            maxLife: life,
+            kind: 'spark',
+            rotation: a,
+            vRot: 0,
+            length: 0,
+          });
+        }
+
+        this.callbacks.onBladeLevelUp?.({
+          level: blade.level,
+          tierIndex: nextString.tierIndex,
+          pan,
+          color: nextTierColor.stroke,
+        });
+      }
+    }
+
+    this.callbacks.onBladeSlice?.({
+      stringIndex: s.id,
+      cutStrings: this.cutStringsCount,
+      totalStrings,
+      tierIndex: s.tierIndex,
+      pan,
+      isFinal,
+      stringHue: s.hue,
+      comboCount: this.bladeSliceCombo,
+    });
+
+    if (isFinal) {
+      this.escapedAll = true;
+      this.escapeHoldTimer = 0;
+      this.outroBurstTimer = 0;
+      this.outroFadeTriggered = false;
+      blade.vy = -520;
+      blade.angularVelocity = (blade.angularVelocity >= 0 ? 1 : -1) * 5.8;
+      this.spawnBladeVictoryBurst(blade);
+    }
+  }
+
+  private handleBladeTrampolineBounce(
+    s: ElasticString,
+    blade: NeonBlade,
+    tipX: number,
+    tipY: number,
+    hiltX: number,
+    hiltY: number,
+    lowestY: number,
+    gravity: number
+  ): void {
+    const rawContactX = hiltY > tipY ? hiltX : tipX;
+    const contactX = Math.max(BLADE_LEFT_X + 36, Math.min(BLADE_RIGHT_X - 36, rawContactX));
+    const impactSpeed = Math.abs(blade.vy);
+
+    // Push blade cleanly above the string
+    const penetration = lowestY - (s.y - 2);
+    if (penetration > 0) {
+      blade.y -= penetration;
+    }
+
+    // Stretch string like an elastic trampoline & send sympathetic ripple to adjacent strings
+    s.bendX = contactX;
+    s.bendY = Math.min(126, Math.max(s.bendY + 42, 54 + impactSpeed * 0.052));
+    s.bendVel = Math.max(s.bendVel, 540 + impactSpeed * 0.44);
+    s.flash = 1;
+
+    for (let offset = 1; offset <= 2; offset++) {
+      const neighbor = this.elasticStrings[this.activeStringIndex + offset];
+      if (neighbor && !neighbor.cut && neighbor.tierIndex === s.tierIndex) {
+        const factor = offset === 1 ? 0.24 : 0.1;
+        neighbor.bendX = contactX;
+        neighbor.bendY = Math.min(48, neighbor.bendY + s.bendY * factor);
+        neighbor.bendVel += s.bendVel * factor;
+      }
+    }
+
+    // Launch blade high back into the air with consistent exciting bounce apex
+    const bounceMult = Math.max(0.84, Math.min(1.16, this.config.bounciness));
+    const targetApex = (360 + this.rng() * 115) * bounceMult;
+    const minLaunchVy = Math.sqrt(2 * gravity * targetApex);
+    blade.vy = -Math.max(minLaunchVy, Math.min(minLaunchVy * 1.24, impactSpeed * 0.94 + 340));
+
+    // Lively horizontal dance across the screen with gentle center return
+    const centerPull = (CENTER_X - blade.x) * 0.58;
+    blade.vx = Math.max(
+      -420,
+      Math.min(420, blade.vx * 0.7 + centerPull + (this.rng() - 0.5) * 280)
+    );
+
+    // Lively rotational spin + anti-stall tip-alignment assist after > 2.3s without a cut
+    this.bladeSliceCombo = 0;
+    const flightTime = Math.max(0.45, (-2 * blade.vy) / gravity);
+    if (this.timeSinceLastBladeSlice >= 2.3) {
+      const spinDir = this.rng() < 0.5 ? 1 : -1;
+      const desiredEndAngle = Math.PI * 0.5 + (this.rng() - 0.5) * 0.24;
+      const rawDelta = shortestAngleDiff(desiredEndAngle, blade.angle);
+      const totalRot = rawDelta + spinDir * Math.PI * 2;
+      blade.angularVelocity = Math.max(-10.5, Math.min(10.5, totalRot / flightTime));
+    } else {
+      const torqueSign = (contactX - blade.x) >= 0 ? -1 : 1;
+      const spinSpeed = 4.6 + this.rng() * 4.8;
+      blade.angularVelocity = torqueSign * spinSpeed;
+    }
+
+    blade.hitFlash = 0.85;
+    this.bounceCount++;
+    this.bladeBounceCooldown = 0.055;
+    this.screenShake = Math.max(this.screenShake, 2.2);
+
+    const intensity = Math.min(1, impactSpeed / 1150);
+    const pan = Math.max(-0.85, Math.min(0.85, (contactX - CENTER_X) / (CANVAS_WIDTH * 0.45)));
+    this.spawnBounceSparks(contactX, s.y + 18, 0, -1, s.color, Math.max(0.45, intensity));
+
+    this.callbacks.onBladeBounce?.({
+      pan,
+      intensity: Math.max(0.35, intensity),
+      stringHue: s.hue,
+      tierIndex: s.tierIndex,
+      remainingStrings: Math.max(0, this.elasticStrings.length - this.cutStringsCount),
+      totalStrings: this.elasticStrings.length,
+    });
+  }
+
+  private spawnBladeVictoryBurst(blade: NeonBlade): void {
+    const burstCount = 120;
+    for (let i = 0; i < burstCount; i++) {
+      const angle = this.rng() * Math.PI * 2;
+      const speed = 220 + this.rng() * 760;
+      const tc = getBladeTierColor(this.config.colorTheme, i % 8, 8);
+      const maxLife = 0.95 + this.rng() * 0.9;
+      this.particles.push({
+        x: i % 3 === 0 ? CENTER_X : blade.x,
+        y: i % 3 === 0 ? this.cameraY + CENTER_Y : blade.y,
+        vx: Math.cos(angle) * speed,
+        vy: Math.sin(angle) * speed - 140,
+        size: 4 + this.rng() * 6.5,
+        color: i % 5 === 0 ? '#ffffff' : i % 2 === 0 ? blade.color : tc.stroke,
+        alpha: 1,
+        life: maxLife,
+        maxLife,
+        kind: i % 2 === 0 ? 'confetti' : 'spark',
+        rotation: this.rng() * Math.PI * 2,
+        vRot: (this.rng() - 0.5) * 12,
+        length: 12 + this.rng() * 14,
+      });
+    }
+
+    this.shockwaves.push({
+      x: blade.x,
+      y: blade.y,
+      radius: 40,
+      maxRadius: 560,
+      color: '#ffffff',
+      alpha: 0.95,
+      lineWidth: 7,
+    });
+    this.shockwaves.push({
+      x: CENTER_X,
+      y: this.cameraY + CENTER_Y,
+      radius: 90,
+      maxRadius: 720,
+      color: blade.color,
+      alpha: 0.85,
+      lineWidth: 5,
+    });
+  }
+
+  private spawnBladeOutroPulseBurst(): void {
+    const blade = this.blade;
+    if (!blade) return;
+    const count = 26;
+    for (let i = 0; i < count; i++) {
+      const angle = this.rng() * Math.PI * 2;
+      const speed = 150 + this.rng() * 420;
+      const tc = getBladeTierColor(this.config.colorTheme, Math.floor(this.rng() * 8), 8);
+      const maxLife = 0.65 + this.rng() * 0.65;
+      const fromCenter = i % 3 === 0;
+      this.particles.push({
+        x: fromCenter ? CENTER_X + (this.rng() - 0.5) * 280 : blade.x,
+        y: fromCenter ? this.cameraY + CENTER_Y + (this.rng() - 0.5) * 160 : blade.y,
+        vx: Math.cos(angle) * speed,
+        vy: Math.sin(angle) * speed - 70,
+        size: 3 + this.rng() * 4.5,
+        color: i % 4 === 0 ? '#ffffff' : i % 2 === 0 ? blade.color : tc.stroke,
+        alpha: 0.9,
+        life: maxLife,
+        maxLife,
+        kind: i % 3 === 0 ? 'confetti' : 'spark',
+        rotation: this.rng() * Math.PI * 2,
+        vRot: (this.rng() - 0.5) * 10,
+        length: 9 + this.rng() * 10,
+      });
+    }
+
+    this.shockwaves.push({
+      x: CENTER_X,
+      y: this.cameraY + CENTER_Y,
+      radius: 85,
+      maxRadius: 500,
+      color: blade.color,
+      alpha: 0.42,
+      lineWidth: 3.5,
+    });
+  }
+
   private stepPhysics(dt: number): void {
+    if (this.config.simulationMode === 'blade-strings') {
+      this.stepBladeStringsPhysics(dt);
+      return;
+    }
     if (!this.completed) {
       this.elapsedTime += dt;
     }

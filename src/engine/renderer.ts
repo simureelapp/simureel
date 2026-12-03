@@ -5,7 +5,15 @@ import {
   type SimulationConfig,
 } from '../types/simulation';
 import { drawVectorFlagOnCanvas, isSupportedVectorFlag } from './flags';
-import { CENTER_X, CENTER_Y, type Ball, type PhysicsEngine } from './physics';
+import {
+  BLADE_LEFT_X,
+  BLADE_RIGHT_X,
+  CENTER_X,
+  CENTER_Y,
+  type Ball,
+  type NeonBlade,
+  type PhysicsEngine,
+} from './physics';
 
 const ORPHAN_TOKEN_REGEX = /^[\p{Extended_Pictographic}\p{Emoji_Presentation}?!.,…]+$/u;
 
@@ -170,29 +178,38 @@ export class CanvasRenderer {
     ctx.fillStyle = config.backgroundColor;
     ctx.fillRect(0, 0, CANVAS_WIDTH, CANVAS_HEIGHT);
 
-    // 2. Subtle ambient radial studio glow behind the rings
+    const isBladeMode = config.simulationMode === 'blade-strings';
+
+    // 2. Subtle ambient radial studio glow behind the rings or blade
     const activeRing = engine.rings[engine.activeRingIndex];
-    const ambientHue = activeRing ? activeRing.hue : 210;
+    const ambientHue = isBladeMode
+      ? (engine.blade?.hue ?? 148)
+      : activeRing
+        ? activeRing.hue
+        : 210;
+    const ambientY = isBladeMode && engine.blade
+      ? Math.max(380, Math.min(1480, engine.blade.y - engine.cameraY))
+      : CENTER_Y;
     const ambientGrad = ctx.createRadialGradient(
       CENTER_X,
-      CENTER_Y,
+      ambientY,
       30,
       CENTER_X,
-      CENTER_Y,
+      ambientY,
       640
     );
-    ambientGrad.addColorStop(0, `hsla(${ambientHue.toFixed(0)}, 85%, 52%, 0.11)`);
+    ambientGrad.addColorStop(0, `hsla(${ambientHue.toFixed(0)}, 85%, 52%, 0.12)`);
     ambientGrad.addColorStop(0.55, `hsla(${ambientHue.toFixed(0)}, 70%, 40%, 0.03)`);
     ambientGrad.addColorStop(1, 'rgba(0, 0, 0, 0)');
     ctx.fillStyle = ambientGrad;
     ctx.fillRect(0, 0, CANVAS_WIDTH, CANVAS_HEIGHT);
 
-    // 3. Optional crisp studio grid
+    // 3. Optional crisp studio grid (scrolls vertically with cameraY in Blade vs. Strings mode)
     if (config.showGrid) {
-      this.drawStudioGrid(ctx);
+      this.drawStudioGrid(ctx, isBladeMode ? engine.cameraY : 0, isBladeMode);
     }
 
-    // 3.5 Giant Center Countdown behind rings & balls
+    // 3.5 Giant Center Countdown behind rings/balls or strings/blade
     if (config.showCenterCounter && !engine.escapedAll) {
       this.drawCenterCounter(ctx, engine, config);
     }
@@ -206,41 +223,59 @@ export class CanvasRenderer {
       ctx.translate(sx, sy);
     }
 
-    // 4. Shockwaves
-    this.drawShockwaves(ctx, engine);
+    if (isBladeMode) {
+      // Dedicated Blade vs. Strings vertical neon scene
+      this.drawBladeWallRails(ctx, engine);
+      this.drawBladeShockwaves(ctx, engine);
+      this.drawElasticStrings(ctx, engine, config);
+      this.drawBladeParticles(ctx, engine);
+      if (engine.blade) {
+        this.drawBladeSlashTrail(ctx, engine.blade, engine.cameraY, config);
+        this.drawNeonBlade(ctx, engine.blade, engine.cameraY, config);
+      }
+    } else {
+      // 4. Shockwaves
+      this.drawShockwaves(ctx, engine);
 
-    // 5. Concentric neon rings
-    this.drawRings(ctx, engine, config);
+      // 5. Concentric neon rings
+      this.drawRings(ctx, engine, config);
 
-    // 6. Particles (impact sparks, shattered ring shards, confetti)
-    this.drawParticles(ctx, engine, config);
+      // 6. Particles (impact sparks, shattered ring shards, confetti)
+      this.drawParticles(ctx, engine, config);
 
-    // 7. All balls' glowing motion trails (projected through cameraScale)
-    for (const ball of engine.balls) {
-      this.drawBallTrail(ctx, ball, engine.cameraScale, config);
-    }
+      // 7. All balls' glowing motion trails (projected through cameraScale)
+      for (const ball of engine.balls) {
+        this.drawBallTrail(ctx, ball, engine.cameraScale, config);
+      }
 
-    // 8. All balls (projected through cameraScale)
-    for (const ball of engine.balls) {
-      this.drawBall(ctx, ball, engine.cameraScale, config);
+      // 8. All balls (projected through cameraScale)
+      for (const ball of engine.balls) {
+        this.drawBall(ctx, ball, engine.cameraScale, config);
+      }
     }
 
     ctx.restore(); // end shake layer
 
-    // 9. Progress pill / ring counter
-    this.drawProgressBadge(ctx, engine);
+    // 8.5 Blade Level badge & floating LEVEL UP banner (Blade vs. Strings mode)
+    if (isBladeMode) {
+      this.drawBladeTopHud(ctx, engine, config);
+      this.drawLevelUpBanner(ctx, engine);
+    }
 
-    // 10. Top Hook Text Overlay with dynamic {rings} template substitution
+    // 9. Progress pill / ring or string counter
+    this.drawProgressBadge(ctx, engine, config);
+
+    // 10. Top Hook Text Overlay with dynamic {rings}/{strings} template substitution
     if (config.showHookText && config.hookText.trim().length > 0) {
-      this.drawHookText(ctx, config);
+      this.drawHookText(ctx, engine, config);
     }
 
     // 11. Celebratory Escape / Multi-Ball Winner Banner + High-Conversion Outro CTA
     if (engine.escapedAll) {
-      if (config.ballCount > 1 && engine.winner) {
+      if (!isBladeMode && config.ballCount > 1 && engine.winner) {
         this.drawWinnerBanner(ctx, engine, engine.winner);
       } else {
-        this.drawEscapeBanner(ctx, engine);
+        this.drawEscapeBanner(ctx, engine, config);
       }
 
       if (config.showOutroCta) {
@@ -256,8 +291,13 @@ export class CanvasRenderer {
     ctx.restore();
   }
 
-  private drawStudioGrid(ctx: CanvasRenderingContext2D): void {
+  private drawStudioGrid(
+    ctx: CanvasRenderingContext2D,
+    cameraY = 0,
+    hideCrosshair = false
+  ): void {
     const spacing = 72;
+    const offsetY = ((cameraY % spacing) + spacing) % spacing;
     ctx.save();
     ctx.strokeStyle = 'rgba(255, 255, 255, 0.038)';
     ctx.lineWidth = 1;
@@ -267,20 +307,482 @@ export class CanvasRenderer {
       ctx.moveTo(x, 0);
       ctx.lineTo(x, CANVAS_HEIGHT);
     }
-    for (let y = spacing; y < CANVAS_HEIGHT; y += spacing) {
+    for (let y = spacing - offsetY; y < CANVAS_HEIGHT; y += spacing) {
       ctx.moveTo(0, y);
       ctx.lineTo(CANVAS_WIDTH, y);
     }
     ctx.stroke();
 
-    ctx.strokeStyle = 'rgba(255, 255, 255, 0.05)';
-    ctx.setLineDash([8, 14]);
+    if (!hideCrosshair) {
+      ctx.strokeStyle = 'rgba(255, 255, 255, 0.05)';
+      ctx.setLineDash([8, 14]);
+      ctx.beginPath();
+      ctx.moveTo(CENTER_X, 340);
+      ctx.lineTo(CENTER_X, 1640);
+      ctx.moveTo(40, CENTER_Y);
+      ctx.lineTo(CANVAS_WIDTH - 40, CENTER_Y);
+      ctx.stroke();
+    }
+    ctx.restore();
+  }
+
+  private drawBladeWallRails(ctx: CanvasRenderingContext2D, engine: PhysicsEngine): void {
+    ctx.save();
+    // Sleek dark metallic wall rails framing the left and right string anchors
+    const railW = 14;
+    ctx.fillStyle = 'rgba(22, 24, 34, 0.92)';
+    ctx.fillRect(BLADE_LEFT_X - railW, 0, railW, CANVAS_HEIGHT);
+    ctx.fillRect(BLADE_RIGHT_X, 0, railW, CANVAS_HEIGHT);
+
+    const accent = engine.blade?.color ?? '#22ff88';
+    ctx.strokeStyle = accent;
+    ctx.globalAlpha = 0.28;
+    ctx.lineWidth = 2;
     ctx.beginPath();
-    ctx.moveTo(CENTER_X, 340);
-    ctx.lineTo(CENTER_X, 1640);
-    ctx.moveTo(40, CENTER_Y);
-    ctx.lineTo(CANVAS_WIDTH - 40, CENTER_Y);
+    ctx.moveTo(BLADE_LEFT_X, 0);
+    ctx.lineTo(BLADE_LEFT_X, CANVAS_HEIGHT);
+    ctx.moveTo(BLADE_RIGHT_X, 0);
+    ctx.lineTo(BLADE_RIGHT_X, CANVAS_HEIGHT);
     ctx.stroke();
+    ctx.restore();
+  }
+
+  private drawBladeShockwaves(ctx: CanvasRenderingContext2D, engine: PhysicsEngine): void {
+    if (engine.shockwaves.length === 0) return;
+    ctx.save();
+    ctx.shadowBlur = 0;
+    for (const sw of engine.shockwaves) {
+      const sy = sw.y - engine.cameraY;
+      if (sy < -sw.maxRadius || sy > CANVAS_HEIGHT + sw.maxRadius) continue;
+      const a = Math.max(0, sw.alpha);
+      // Fast zero-shadow layered glow ring
+      ctx.globalAlpha = a * 0.28;
+      ctx.strokeStyle = sw.color;
+      ctx.lineWidth = sw.lineWidth * 3.2;
+      ctx.beginPath();
+      ctx.arc(sw.x, sy, sw.radius, 0, Math.PI * 2);
+      ctx.stroke();
+
+      ctx.globalAlpha = a;
+      ctx.lineWidth = sw.lineWidth;
+      ctx.beginPath();
+      ctx.arc(sw.x, sy, sw.radius, 0, Math.PI * 2);
+      ctx.stroke();
+    }
+    ctx.restore();
+  }
+
+  private drawElasticStrings(
+    ctx: CanvasRenderingContext2D,
+    engine: PhysicsEngine,
+    config: SimulationConfig
+  ): void {
+    const glowScale = Math.max(0.3, config.ballGlow / 80);
+    const camY = engine.cameraY;
+
+    ctx.save();
+    ctx.lineCap = 'round';
+    ctx.shadowBlur = 0;
+
+    // Fast path: batch all straight unbent strings by color tier (1 stroke per tier -> locked 60 FPS!)
+    let batchColor = '';
+    const unbentByColor = new Map<string, number[]>();
+
+    for (let i = 0; i < engine.elasticStrings.length; i++) {
+      const s = engine.elasticStrings[i];
+      const sy = s.y - camY;
+      if (sy < -160 || sy > CANVAS_HEIGHT + 160) continue;
+
+      if (s.cut) {
+        if (s.cutTime >= 0.55) continue;
+        const progress = s.cutTime / 0.55;
+        const alpha = Math.max(0, 1 - progress * progress);
+        const retract = Math.min(1, progress * 1.45);
+        const leftEndX = s.cutX + (BLADE_LEFT_X + 10 - s.cutX) * retract;
+        const rightEndX = s.cutX + (BLADE_RIGHT_X - 10 - s.cutX) * retract;
+        const whipOsc = Math.sin(s.cutTime * 38) * (1 - progress) * 28;
+        const leftCtrlX = (BLADE_LEFT_X + leftEndX) * 0.5;
+        const rightCtrlX = (BLADE_RIGHT_X + rightEndX) * 0.5;
+
+        ctx.globalAlpha = alpha * 0.94;
+        ctx.strokeStyle = s.color;
+        ctx.lineWidth = 4.4;
+        ctx.beginPath();
+        ctx.moveTo(BLADE_LEFT_X, sy);
+        ctx.quadraticCurveTo(leftCtrlX, sy + s.leftWhipY * 0.65 + whipOsc, leftEndX, sy + s.leftWhipY * 0.35 - whipOsc * 0.7);
+        ctx.moveTo(BLADE_RIGHT_X, sy);
+        ctx.quadraticCurveTo(rightCtrlX, sy + s.rightWhipY * 0.65 - whipOsc, rightEndX, sy + s.rightWhipY * 0.35 + whipOsc * 0.7);
+        ctx.stroke();
+        continue;
+      }
+
+      const isTopActive = i === engine.activeStringIndex;
+      const isBentOrFlashing = Math.abs(s.bendY) > 0.35 || s.flash > 0.04 || isTopActive;
+
+      if (!isBentOrFlashing) {
+        batchColor = s.color;
+        let ys = unbentByColor.get(batchColor);
+        if (!ys) {
+          ys = [];
+          unbentByColor.set(batchColor, ys);
+        }
+        ys.push(sy);
+        continue;
+      }
+
+      // Dynamic elastic Bézier string (only the 1-3 actively flexing/top strings per frame)
+      const ctrlX = s.bendX;
+      const ctrlY = sy + s.bendY * 1.85;
+
+      ctx.globalAlpha = (isTopActive ? 0.26 : 0.18) * glowScale + s.flash * 0.2;
+      ctx.strokeStyle = s.color;
+      ctx.lineWidth = (isTopActive ? 14 : 11) + s.flash * 6;
+      ctx.beginPath();
+      ctx.moveTo(BLADE_LEFT_X, sy);
+      ctx.quadraticCurveTo(ctrlX, ctrlY, BLADE_RIGHT_X, sy);
+      ctx.stroke();
+
+      ctx.globalAlpha = 1;
+      ctx.lineWidth = isTopActive ? 6.2 + s.flash * 2.4 : 5.0 + s.flash * 2;
+      ctx.stroke();
+
+      ctx.globalAlpha = Math.min(1, 0.55 + s.flash * 0.45);
+      ctx.strokeStyle = '#ffffff';
+      ctx.lineWidth = 2.2;
+      ctx.stroke();
+
+      ctx.globalAlpha = 0.95;
+      ctx.fillStyle = s.color;
+      ctx.beginPath();
+      ctx.arc(BLADE_LEFT_X, sy, 4.2, 0, Math.PI * 2);
+      ctx.arc(BLADE_RIGHT_X, sy, 4.2, 0, Math.PI * 2);
+      ctx.fill();
+    }
+
+    // Draw all batched straight strings per color tier in just 2 ultra-fast strokes per tier
+    for (const [color, ys] of unbentByColor) {
+      ctx.beginPath();
+      for (let k = 0; k < ys.length; k++) {
+        const y = ys[k];
+        ctx.moveTo(BLADE_LEFT_X, y);
+        ctx.lineTo(BLADE_RIGHT_X, y);
+      }
+
+      // Soft neon body
+      ctx.globalAlpha = 0.92;
+      ctx.strokeStyle = color;
+      ctx.lineWidth = 4.8;
+      ctx.stroke();
+
+      // Crisp inner highlight
+      ctx.globalAlpha = 0.36;
+      ctx.strokeStyle = '#ffffff';
+      ctx.lineWidth = 1.4;
+      ctx.stroke();
+
+      // Wall anchor dots batched per tier
+      ctx.globalAlpha = 0.88;
+      ctx.fillStyle = color;
+      ctx.beginPath();
+      for (let k = 0; k < ys.length; k++) {
+        const y = ys[k];
+        ctx.moveTo(BLADE_LEFT_X + 3.8, y);
+        ctx.arc(BLADE_LEFT_X, y, 3.8, 0, Math.PI * 2);
+        ctx.moveTo(BLADE_RIGHT_X + 3.8, y);
+        ctx.arc(BLADE_RIGHT_X, y, 3.8, 0, Math.PI * 2);
+      }
+      ctx.fill();
+    }
+
+    ctx.restore();
+  }
+
+  private drawBladeParticles(ctx: CanvasRenderingContext2D, engine: PhysicsEngine): void {
+    if (engine.particles.length === 0) return;
+    const camY = engine.cameraY;
+    ctx.save();
+    ctx.shadowBlur = 0;
+    ctx.lineCap = 'round';
+    for (const p of engine.particles) {
+      const sy = p.y - camY;
+      if (p.x < -80 || p.x > CANVAS_WIDTH + 80 || sy < -80 || sy > CANVAS_HEIGHT + 80) continue;
+
+      const alpha = Math.max(0, Math.min(1, p.alpha));
+      ctx.globalAlpha = alpha;
+      ctx.fillStyle = p.color;
+
+      if (p.kind === 'shard') {
+        const dx = Math.cos(p.rotation) * p.length * 0.5;
+        const dy = Math.sin(p.rotation) * p.length * 0.5;
+        ctx.strokeStyle = p.color;
+        ctx.lineWidth = p.size;
+        ctx.beginPath();
+        ctx.moveTo(p.x - dx, sy - dy);
+        ctx.lineTo(p.x + dx, sy + dy);
+        ctx.stroke();
+      } else if (p.kind === 'confetti') {
+        ctx.save();
+        ctx.translate(p.x, sy);
+        ctx.rotate(p.rotation);
+        ctx.fillRect(-p.length * 0.5, -p.size * 0.45, p.length, p.size * 0.9);
+        ctx.restore();
+      } else {
+        ctx.beginPath();
+        ctx.arc(p.x, sy, p.size * (0.45 + 0.55 * alpha), 0, Math.PI * 2);
+        ctx.fill();
+      }
+    }
+    ctx.restore();
+  }
+
+  private drawBladeSlashTrail(
+    ctx: CanvasRenderingContext2D,
+    blade: NeonBlade,
+    cameraY: number,
+    config: SimulationConfig
+  ): void {
+    const trail = blade.trail;
+    if (trail.length < 2 || config.trailLength <= 0) return;
+
+    ctx.save();
+    const len = trail.length;
+    for (let i = 1; i < len; i++) {
+      const prev = trail[i - 1];
+      const curr = trail[i];
+      const t = i / (len - 1);
+      const alpha = t * t * 0.44;
+
+      ctx.globalAlpha = alpha;
+      ctx.fillStyle = curr.color;
+      ctx.beginPath();
+      ctx.moveTo(prev.tipX, prev.tipY - cameraY);
+      ctx.lineTo(curr.tipX, curr.tipY - cameraY);
+      ctx.lineTo(curr.baseX, curr.baseY - cameraY);
+      ctx.lineTo(prev.baseX, prev.baseY - cameraY);
+      ctx.closePath();
+      ctx.fill();
+
+      // Bright razor tip streak
+      ctx.globalAlpha = t * t * 0.65;
+      ctx.strokeStyle = '#ffffff';
+      ctx.lineWidth = 2 + t * 3.5;
+      ctx.lineCap = 'round';
+      ctx.beginPath();
+      ctx.moveTo(prev.tipX, prev.tipY - cameraY);
+      ctx.lineTo(curr.tipX, curr.tipY - cameraY);
+      ctx.stroke();
+    }
+    ctx.restore();
+  }
+
+  private drawNeonBlade(
+    ctx: CanvasRenderingContext2D,
+    blade: NeonBlade,
+    cameraY: number,
+    config: SimulationConfig
+  ): void {
+    const glowFactor = Math.max(0.25, config.ballGlow / 100);
+    const sx = blade.x;
+    const sy = blade.y - cameraY;
+    const len = blade.length;
+    const tipX = len * 0.56;
+    const guardX = -len * 0.21;
+    const pommelX = -len * 0.44;
+    const halfBladeW = len * 0.068;
+
+    ctx.save();
+    ctx.translate(sx, sy);
+    ctx.rotate(blade.angle);
+
+    // 1. Ambient level-up / neon aura halo around blade center
+    const auraR = len * (0.62 + blade.levelUpPulse * 0.45);
+    const aura = ctx.createRadialGradient(len * 0.08, 0, 10, len * 0.08, 0, auraR);
+    aura.addColorStop(0, blade.color);
+    aura.addColorStop(1, 'rgba(0, 0, 0, 0)');
+    ctx.globalAlpha = 0.24 * glowFactor + blade.levelUpPulse * 0.38 + blade.hitFlash * 0.18;
+    ctx.fillStyle = aura;
+    ctx.beginPath();
+    ctx.arc(len * 0.08, 0, auraR, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.globalAlpha = 1;
+
+    // 2. Stylized glowing cyber-sword blade body (zero-shadowBlur layered neon edge for locked 60 FPS)
+    ctx.save();
+    ctx.shadowBlur = 0;
+    const bladeGrad = ctx.createLinearGradient(guardX, 0, tipX, 0);
+    bladeGrad.addColorStop(0, blade.color);
+    bladeGrad.addColorStop(0.55, '#ffffff');
+    bladeGrad.addColorStop(1, '#ffffff');
+    ctx.fillStyle = bladeGrad;
+    ctx.strokeStyle = blade.color;
+    ctx.lineJoin = 'miter';
+
+    ctx.beginPath();
+    ctx.moveTo(guardX, -halfBladeW);
+    ctx.lineTo(tipX - len * 0.16, -halfBladeW * 0.88);
+    ctx.lineTo(tipX, 0); // razor tip
+    ctx.lineTo(tipX - len * 0.16, halfBladeW * 0.88);
+    ctx.lineTo(guardX, halfBladeW);
+    ctx.closePath();
+
+    // Soft outer neon edge glow pass
+    ctx.globalAlpha = 0.34 + blade.hitFlash * 0.25 + blade.levelUpPulse * 0.25;
+    ctx.lineWidth = 11;
+    ctx.stroke();
+
+    ctx.globalAlpha = 1;
+    ctx.lineWidth = 3.5;
+    ctx.fill();
+    ctx.stroke();
+
+    // Inner bright plasma spine down center of blade
+    ctx.strokeStyle = '#ffffff';
+    ctx.lineWidth = 3.2;
+    ctx.beginPath();
+    ctx.moveTo(guardX + 8, 0);
+    ctx.lineTo(tipX - 6, 0);
+    ctx.stroke();
+    ctx.restore();
+
+    // 3. Dark metallic wrapped hilt
+    ctx.fillStyle = '#181822';
+    ctx.strokeStyle = 'rgba(255, 255, 255, 0.35)';
+    ctx.lineWidth = 2;
+    ctx.beginPath();
+    ctx.roundRect(pommelX, -halfBladeW * 0.62, guardX - pommelX, halfBladeW * 1.24, 5);
+    ctx.fill();
+    ctx.stroke();
+
+    // Hilt grip energy wraps
+    ctx.strokeStyle = blade.color;
+    ctx.globalAlpha = 0.72;
+    ctx.lineWidth = 2.2;
+    const gripSpan = guardX - pommelX;
+    for (let g = 1; g <= 3; g++) {
+      const gx = pommelX + (gripSpan * g) / 4;
+      ctx.beginPath();
+      ctx.moveTo(gx, -halfBladeW * 0.56);
+      ctx.lineTo(gx + 4, halfBladeW * 0.56);
+      ctx.stroke();
+    }
+    ctx.globalAlpha = 1;
+
+    // 4. Sleek angled cyber crossguard
+    const guardHalfH = len * 0.165;
+    ctx.fillStyle = '#1e2030';
+    ctx.strokeStyle = blade.color;
+    ctx.lineWidth = 3;
+    ctx.beginPath();
+    ctx.moveTo(guardX + 10, -guardHalfH);
+    ctx.lineTo(guardX + 4, 0);
+    ctx.lineTo(guardX + 10, guardHalfH);
+    ctx.lineTo(guardX - 8, guardHalfH * 0.85);
+    ctx.lineTo(guardX - 11, 0);
+    ctx.lineTo(guardX - 8, -guardHalfH * 0.85);
+    ctx.closePath();
+    ctx.fill();
+    ctx.stroke();
+
+    // Glowing core jewel on crossguard
+    ctx.fillStyle = '#ffffff';
+    ctx.beginPath();
+    ctx.arc(guardX - 1, 0, 4.5, 0, Math.PI * 2);
+    ctx.fill();
+
+    // 5. Glowing neon pommel cap
+    ctx.fillStyle = blade.color;
+    ctx.beginPath();
+    ctx.arc(pommelX, 0, halfBladeW * 0.78, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.fillStyle = '#ffffff';
+    ctx.beginPath();
+    ctx.arc(pommelX, 0, halfBladeW * 0.34, 0, Math.PI * 2);
+    ctx.fill();
+
+    ctx.restore();
+  }
+
+  private drawBladeTopHud(
+    ctx: CanvasRenderingContext2D,
+    engine: PhysicsEngine,
+    config: SimulationConfig
+  ): void {
+    const blade = engine.blade;
+    if (!blade) return;
+
+    const remaining = Math.max(0, engine.elasticStrings.length - engine.cutStringsCount);
+    const pillY = 336;
+    const pillH = 52;
+
+    ctx.save();
+    // Sleek compact Level Badge + Remaining Strings pill right beneath the Hook Text
+    const lvText = `LV. ${blade.level}`;
+    const remText = config.showCenterCounter ? `REMAINING  ${remaining}` : null;
+
+    ctx.font = '800 24px "Space Grotesk", "Inter", sans-serif';
+    const lvW = ctx.measureText(lvText).width + 44;
+    ctx.font = '700 24px "JetBrains Mono", ui-monospace, monospace';
+    const remW = remText ? ctx.measureText(remText).width + 44 : 0;
+    const gap = remText ? 16 : 0;
+    const totalW = lvW + gap + remW;
+    const startX = CENTER_X - totalW / 2;
+
+    // Level pill (zero-shadowBlur crisp neon rim)
+    ctx.fillStyle = 'rgba(12, 12, 20, 0.88)';
+    ctx.strokeStyle = blade.color;
+    ctx.lineWidth = 2.8;
+    ctx.beginPath();
+    ctx.roundRect(startX, pillY, lvW, pillH, 999);
+    ctx.fill();
+    ctx.stroke();
+
+    ctx.font = '800 24px "Space Grotesk", "Inter", sans-serif';
+    ctx.fillStyle = blade.color;
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillText(lvText, startX + lvW / 2, pillY + pillH / 2 + 1);
+
+    if (remText) {
+      const remX = startX + lvW + gap;
+      ctx.fillStyle = 'rgba(12, 12, 20, 0.82)';
+      ctx.strokeStyle = 'rgba(255, 255, 255, 0.16)';
+      ctx.lineWidth = 2;
+      ctx.beginPath();
+      ctx.roundRect(remX, pillY, remW, pillH, 999);
+      ctx.fill();
+      ctx.stroke();
+
+      ctx.font = '700 24px "JetBrains Mono", ui-monospace, monospace';
+      ctx.fillStyle = '#f4f4f5';
+      ctx.fillText(remText, remX + remW / 2, pillY + pillH / 2 + 1);
+    }
+    ctx.restore();
+  }
+
+  private drawLevelUpBanner(ctx: CanvasRenderingContext2D, engine: PhysicsEngine): void {
+    const banner = engine.levelUpBanner;
+    if (!banner || banner.timer <= 0) return;
+
+    const elapsed = banner.maxTimer - banner.timer;
+    const fadeIn = Math.min(1, elapsed / 0.18);
+    const fadeOut = Math.min(1, banner.timer / 0.35);
+    const alpha = fadeIn * fadeOut;
+    const rise = elapsed * 42;
+    const popScale = 0.82 + 0.18 * (1 - Math.pow(1 - fadeIn, 3));
+
+    ctx.save();
+    ctx.translate(CENTER_X, 515 - rise);
+    ctx.scale(popScale, popScale);
+    ctx.globalAlpha = alpha;
+
+    ctx.font = '800 56px "Space Grotesk", "Inter", sans-serif';
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.shadowColor = banner.color;
+    ctx.shadowBlur = 28;
+    ctx.fillStyle = '#ffffff';
+    ctx.fillText(`LEVEL UP!  LV.${banner.level}`, 0, 0);
+
     ctx.restore();
   }
 
@@ -696,6 +1198,24 @@ export class CanvasRenderer {
     const digits = display.length;
     const pop = engine.counterPop;
 
+    if (config.simulationMode === 'blade-strings') {
+      // Subtle translucent depth counter floating cleanly in the upper bounce arena (zero shadowBlur -> locked 60 FPS)
+      const baseSize = digits <= 2 ? 190 : 150;
+      const scale = 1 + pop * 0.14;
+
+      ctx.save();
+      ctx.translate(CENTER_X, 610);
+      ctx.scale(scale, scale);
+
+      ctx.font = `800 ${baseSize}px "Space Grotesk", "Inter", system-ui, sans-serif`;
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.fillStyle = `rgba(255, 255, 255, ${(0.13 + pop * 0.14).toFixed(3)})`;
+      ctx.fillText(display, 0, 0);
+      ctx.restore();
+      return;
+    }
+
     if (config.simulationMode === 'hyper-rings') {
       // Crisp bold screen-space counter dead-center inside the ~225px hollow inner arena
       const baseSize = digits <= 2 ? 176 : digits === 3 ? 142 : digits === 4 ? 112 : 88;
@@ -743,12 +1263,21 @@ export class CanvasRenderer {
     ctx.restore();
   }
 
-  private drawProgressBadge(ctx: CanvasRenderingContext2D, engine: PhysicsEngine): void {
-    const escaped = engine.activeRingIndex;
-    const total = engine.rings.length;
-    const label = engine.escapedAll
-      ? `ESCAPED ALL ${total} RINGS`
-      : `RINGS BROKEN  ${escaped} / ${total}`;
+  private drawProgressBadge(
+    ctx: CanvasRenderingContext2D,
+    engine: PhysicsEngine,
+    config: SimulationConfig
+  ): void {
+    const isBlade = config.simulationMode === 'blade-strings';
+    const escaped = isBlade ? engine.cutStringsCount : engine.activeRingIndex;
+    const total = isBlade ? engine.elasticStrings.length : engine.rings.length;
+    const label = isBlade
+      ? engine.escapedAll
+        ? `ALL ${total} STRINGS CUT`
+        : `STRINGS CUT  ${escaped} / ${total}`
+      : engine.escapedAll
+        ? `ESCAPED ALL ${total} RINGS`
+        : `RINGS BROKEN  ${escaped} / ${total}`;
 
     ctx.save();
     ctx.font = '600 26px "JetBrains Mono", ui-monospace, monospace';
@@ -777,8 +1306,20 @@ export class CanvasRenderer {
     ctx.restore();
   }
 
-  private drawHookText(ctx: CanvasRenderingContext2D, config: SimulationConfig): void {
-    const resolvedText = resolveHookText(config.hookText, config.ringCount);
+  private drawHookText(
+    ctx: CanvasRenderingContext2D,
+    engine: PhysicsEngine,
+    config: SimulationConfig
+  ): void {
+    const stringCount =
+      config.simulationMode === 'blade-strings'
+        ? engine.elasticStrings.length || config.bladeTiers * config.stringsPerTier
+        : config.ringCount;
+    const resolvedText = resolveHookText(
+      config.hookText,
+      config.simulationMode === 'blade-strings' ? stringCount : config.ringCount,
+      stringCount
+    );
     if (!resolvedText.trim()) return;
 
     ctx.save();
@@ -814,30 +1355,38 @@ export class CanvasRenderer {
     ctx.restore();
   }
 
-  private drawEscapeBanner(ctx: CanvasRenderingContext2D, engine: PhysicsEngine): void {
+  private drawEscapeBanner(
+    ctx: CanvasRenderingContext2D,
+    engine: PhysicsEngine,
+    config: SimulationConfig
+  ): void {
+    const isBlade = config.simulationMode === 'blade-strings';
     const t = Math.min(1, engine.escapeHoldTimer / 0.35);
     const popIn = 0.86 + 0.14 * (1 - Math.pow(1 - t, 3));
     const pulse = 0.5 + 0.5 * Math.sin(engine.escapeHoldTimer * Math.PI * 2.2);
     const scale = popIn * (1 + pulse * 0.032);
-    const glowColor = engine.winner?.color || '#38bdf8';
+    const glowColor = isBlade
+      ? (engine.blade?.color || '#22ff88')
+      : (engine.winner?.color || '#38bdf8');
+    const headline = isBlade ? 'ALL STRINGS CUT!' : 'ESCAPED!';
 
     ctx.save();
     ctx.translate(CENTER_X, CENTER_Y);
     ctx.scale(scale, scale);
     ctx.globalAlpha = t;
 
-    ctx.font = '800 86px "Space Grotesk", "Inter", system-ui, sans-serif';
+    ctx.font = `800 ${isBlade ? 74 : 86}px "Space Grotesk", "Inter", system-ui, sans-serif`;
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
     ctx.shadowColor = glowColor;
     ctx.shadowBlur = 28 + pulse * 30;
     ctx.fillStyle = '#ffffff';
-    ctx.fillText('ESCAPED!', 0, 0);
+    ctx.fillText(headline, 0, 0);
 
     // Subtle secondary glow bloom pass
     ctx.globalAlpha = t * (0.28 + pulse * 0.25);
     ctx.shadowBlur = 46 + pulse * 24;
-    ctx.fillText('ESCAPED!', 0, 0);
+    ctx.fillText(headline, 0, 0);
 
     ctx.restore();
   }

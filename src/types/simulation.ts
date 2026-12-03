@@ -3,6 +3,8 @@ export const CANVAS_HEIGHT = 1920;
 export const EXPORT_720P_WIDTH = 720;
 export const EXPORT_720P_HEIGHT = 1280;
 export const FREE_MAX_HYPER_RINGS = 150;
+export const FREE_MAX_BLADE_TIERS = 3;
+export const BLADE_STRINGS_PER_TIER = 8;
 
 export type ExportQuality = '720p' | '1080p';
 
@@ -18,9 +20,10 @@ export type PresetId =
   | 'classic-viral'
   | 'hypnotic-slow'
   | 'hyper-rings-300'
-  | 'hyper-rings-500';
+  | 'hyper-rings-500'
+  | 'blade-strings';
 
-export type SimulationMode = 'classic' | 'hyper-rings';
+export type SimulationMode = 'classic' | 'hyper-rings' | 'blade-strings';
 
 export type BallSkinType = 'solid' | 'emoji' | 'image';
 
@@ -46,6 +49,8 @@ export interface SimulationConfig {
   // Simulation Physics
   simulationMode: SimulationMode;
   ringCount: number;
+  bladeTiers: number; // 1 - 10 color tiers in Blade vs. Strings mode (8 strings per tier)
+  stringsPerTier: number; // default 8 strings per tier
   rotationSpeed: number;
   gapSize: number; // degrees
   gravity: number; // px/s^2
@@ -100,10 +105,10 @@ export interface PresetDefinition {
 }
 
 export const HOOK_TEXT_PRESETS: string[] = [
-  'Will it destroy {rings} rings?',
   'Can it shred {rings} rings? 🔊',
+  'Can the blade cut all {strings} strings? ⚔️',
+  'Will it destroy {rings} rings?',
   'Who escapes first?',
-  'Pick your color 👇',
   'Wait for the end...',
 ];
 
@@ -170,6 +175,8 @@ export const DEFAULT_BALL_SKINS: BallSkinConfig[] = [
 export const DEFAULT_CONFIG: SimulationConfig = {
   simulationMode: 'hyper-rings',
   ringCount: 150,
+  bladeTiers: 6,
+  stringsPerTier: BLADE_STRINGS_PER_TIER,
   rotationSpeed: 1.0,
   gapSize: 44,
   gravity: 1220,
@@ -318,6 +325,32 @@ export const PRESETS: PresetDefinition[] = [
       hookText: 'Can it shred {rings} rings? 🔊',
     },
   },
+  {
+    id: 'blade-strings',
+    name: 'Blade vs. Strings',
+    tagline: 'Neon cyber-sword slicing through 6 tiers (48 elastic strings) with ASMR SFX',
+    accent: 'from-emerald-400 via-cyan-400 to-pink-500',
+    proRequired: true,
+    config: {
+      simulationMode: 'blade-strings',
+      bladeTiers: 6,
+      stringsPerTier: BLADE_STRINGS_PER_TIER,
+      gravity: 1320,
+      bounciness: 1.0,
+      outroDuration: 6.0,
+      colorTheme: 'rainbow',
+      ballGlow: 86,
+      trailLength: 24,
+      backgroundColor: '#05050a',
+      showGrid: true,
+      audioMode: 'synth',
+      scale: 'c-major-pentatonic',
+      showCenterCounter: true,
+      centerCounterMode: 'remaining-rings',
+      showOutroCta: true,
+      hookText: 'Can the blade cut all {strings} strings? ⚔️',
+    },
+  },
 ];
 
 export const BACKGROUND_SWATCHES = [
@@ -328,8 +361,52 @@ export const BACKGROUND_SWATCHES = [
   { label: 'Carbon', value: '#111116' },
 ];
 
-export function resolveHookText(template: string, ringCount: number): string {
-  return template.replace(/\{rings\}/gi, String(ringCount));
+export function resolveHookText(
+  template: string,
+  ringCount: number,
+  stringCount?: number
+): string {
+  const effectiveStrings = stringCount ?? ringCount;
+  return template
+    .replace(/\{strings\}/gi, String(effectiveStrings))
+    .replace(/\{rings\}/gi, String(ringCount));
+}
+
+export interface BladeTierColor {
+  stroke: string;
+  glow: string;
+  hue: number;
+  name: string;
+}
+
+const RAINBOW_TIER_PALETTE: BladeTierColor[] = [
+  { stroke: '#22ff88', glow: 'rgba(34, 255, 136, 0.85)', hue: 148, name: 'Neon Green' },
+  { stroke: '#00e5ff', glow: 'rgba(0, 229, 255, 0.85)', hue: 186, name: 'Electric Cyan' },
+  { stroke: '#ff2e97', glow: 'rgba(255, 46, 151, 0.85)', hue: 330, name: 'Hot Pink' },
+  { stroke: '#ffe600', glow: 'rgba(255, 230, 0, 0.85)', hue: 54, name: 'Laser Yellow' },
+  { stroke: '#ff7b00', glow: 'rgba(255, 123, 0, 0.85)', hue: 29, name: 'Solar Orange' },
+  { stroke: '#b24bff', glow: 'rgba(178, 75, 255, 0.85)', hue: 276, name: 'Deep Purple' },
+  { stroke: '#ff2a4b', glow: 'rgba(255, 42, 75, 0.85)', hue: 351, name: 'Crimson Red' },
+  { stroke: '#ffd166', glow: 'rgba(255, 209, 102, 0.85)', hue: 42, name: 'Pure Gold' },
+  { stroke: '#38bdf8', glow: 'rgba(56, 189, 248, 0.85)', hue: 199, name: 'Sky Neon' },
+  { stroke: '#f8fafc', glow: 'rgba(248, 250, 252, 0.88)', hue: 210, name: 'Pure White' },
+];
+
+export function getBladeTierColor(
+  theme: ColorTheme,
+  tierIndex: number,
+  totalTiers: number
+): BladeTierColor {
+  if (theme === 'rainbow') {
+    return RAINBOW_TIER_PALETTE[tierIndex % RAINBOW_TIER_PALETTE.length];
+  }
+  const rc = getRingColor(theme, tierIndex, Math.max(2, totalTiers), false);
+  return {
+    stroke: rc.stroke,
+    glow: rc.glow,
+    hue: rc.hue,
+    name: `Tier ${tierIndex + 1}`,
+  };
 }
 
 export interface RingColor {

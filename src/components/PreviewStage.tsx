@@ -6,6 +6,7 @@ import {
   EXPORT_720P_HEIGHT,
   EXPORT_720P_WIDTH,
   type ExportQuality,
+  type SimulationMode,
 } from '../types/simulation';
 import { PlaybackBar } from './PlaybackBar';
 
@@ -15,6 +16,7 @@ interface PreviewStageProps {
   isPlaying: boolean;
   isRecording: boolean;
   exportQuality: ExportQuality;
+  simulationMode: SimulationMode;
   seed: number;
   onTogglePlay: () => void;
   onReset: () => void;
@@ -27,6 +29,7 @@ export function PreviewStage({
   isPlaying,
   isRecording,
   exportQuality,
+  simulationMode,
   seed,
   onTogglePlay,
   onReset,
@@ -34,12 +37,14 @@ export function PreviewStage({
 }: PreviewStageProps) {
   const canvasWidth = exportQuality === '1080p' ? CANVAS_WIDTH : EXPORT_720P_WIDTH;
   const canvasHeight = exportQuality === '1080p' ? CANVAS_HEIGHT : EXPORT_720P_HEIGHT;
+  const progressLabel = simulationMode === 'blade-strings' ? 'Strings:' : 'Rings:';
+
   return (
     <main className="order-1 md:order-2 relative w-full md:flex-1 h-[53%] min-h-[290px] md:h-full shrink-0 md:shrink min-w-0 bg-[#09090b] stage-dot-bg flex flex-col items-center justify-between overflow-hidden px-3 pt-2 pb-16 sm:px-6 md:pt-3 md:pb-24 gap-1.5 md:gap-2.5 border-b border-zinc-800/80 md:border-b-0">
       {/* Subtle studio top telemetry HUD (dedicated top row so it never overlaps the 9:16 bezel) */}
       <div className="w-full flex items-center justify-center md:justify-end gap-1.5 sm:gap-2 text-[10px] sm:text-[11px] font-mono text-zinc-400 shrink-0 z-10">
         <div className="px-2 sm:px-2.5 py-0.5 sm:py-1 rounded-lg bg-[#141418]/90 border border-zinc-800/90 backdrop-blur">
-          Rings:{' '}
+          {progressLabel}{' '}
           <span className="text-zinc-100 font-semibold">
             {stats.escapedRings}/{stats.totalRings}
           </span>

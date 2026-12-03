@@ -13,7 +13,9 @@ import {
 } from './engine/recorder';
 import { CanvasRenderer } from './engine/renderer';
 import {
+  BLADE_STRINGS_PER_TIER,
   DEFAULT_CONFIG,
+  FREE_MAX_BLADE_TIERS,
   FREE_MAX_HYPER_RINGS,
   PRESETS,
   type BallSkinConfig,
@@ -207,6 +209,15 @@ export function App() {
       onShatter: (event) => {
         audio.playShatter(event);
       },
+      onBladeBounce: (event) => {
+        audio.playBladeBounce(event);
+      },
+      onBladeSlice: (event) => {
+        audio.playBladeSlice(event);
+      },
+      onBladeLevelUp: (event) => {
+        audio.playBladeLevelUp(event);
+      },
       onOutroFadeStart: (fadeDuration) => {
         audio.startMusicFadeOut(fadeDuration);
       },
@@ -328,14 +339,37 @@ export function App() {
         resolvedValue = FREE_MAX_HYPER_RINGS as SimulationConfig[K];
       }
 
+      if (
+        key === 'bladeTiers' &&
+        !isProRef.current &&
+        (value as number) > FREE_MAX_BLADE_TIERS
+      ) {
+        openProModal('blade-tiers-cap');
+        if (configRef.current.bladeTiers >= FREE_MAX_BLADE_TIERS) {
+          return;
+        }
+        resolvedValue = FREE_MAX_BLADE_TIERS as SimulationConfig[K];
+      }
+
       void audioRef.current?.ensureReady();
 
       setConfig((prev) => {
         const next = { ...prev, [key]: resolvedValue };
 
-        // Smart defaults when switching between Classic Escape and Hyper-Rings Shredder
+        // Smart defaults when switching between Classic, Hyper-Rings, and Blade vs. Strings
         if (key === 'simulationMode') {
-          if (resolvedValue === 'hyper-rings') {
+          if (resolvedValue === 'blade-strings') {
+            next.bladeTiers = isProRef.current ? 6 : FREE_MAX_BLADE_TIERS;
+            next.stringsPerTier = BLADE_STRINGS_PER_TIER;
+            next.gravity = 1320;
+            next.bounciness = 1.0;
+            next.outroDuration = 6.0;
+            next.showCenterCounter = true;
+            next.centerCounterMode = 'remaining-rings';
+            next.audioMode = 'synth';
+            next.hookText = 'Can the blade cut all {strings} strings? ⚔️';
+            audioRef.current?.stopMusic();
+          } else if (resolvedValue === 'hyper-rings') {
             if (isProRef.current) {
               if (next.ringCount < 50) next.ringCount = 300;
               next.gapSize = 48;
@@ -345,9 +379,15 @@ export function App() {
             }
             next.showCenterCounter = true;
             next.centerCounterMode = 'remaining-rings';
+            if (prev.simulationMode === 'blade-strings') {
+              next.hookText = 'Can it shred {rings} rings? 🔊';
+            }
           } else {
             if (next.ringCount > 30) next.ringCount = 12;
             next.gapSize = 54;
+            if (prev.simulationMode === 'blade-strings') {
+              next.hookText = 'Will it destroy {rings} rings?';
+            }
           }
         }
 
@@ -363,6 +403,8 @@ export function App() {
           if (
             key === 'simulationMode' ||
             key === 'ringCount' ||
+            key === 'bladeTiers' ||
+            key === 'stringsPerTier' ||
             key === 'seed' ||
             key === 'ballCount'
           ) {
@@ -496,7 +538,7 @@ export function App() {
       if (!preset) return;
 
       if (preset.proRequired && !isProRef.current) {
-        openProModal('hyper-rings-cap');
+        openProModal(preset.id === 'blade-strings' ? 'blade-tiers-cap' : 'hyper-rings-cap');
         return;
       }
 
@@ -610,10 +652,15 @@ export function App() {
       !isProUser && cfg.simulationMode === 'hyper-rings'
         ? Math.min(cfg.ringCount, FREE_MAX_HYPER_RINGS)
         : cfg.ringCount;
+    const clampedBladeTiers =
+      !isProUser && cfg.simulationMode === 'blade-strings'
+        ? Math.min(cfg.bladeTiers, FREE_MAX_BLADE_TIERS)
+        : cfg.bladeTiers;
     const exportCfg = !isProUser
       ? {
           ...cfg,
           ringCount: clampedRingCount,
+          bladeTiers: clampedBladeTiers,
           showWatermark: true,
           showOutroCta: true,
         }
@@ -729,6 +776,7 @@ export function App() {
           isPlaying={isPlaying}
           isRecording={isRecording}
           exportQuality={effectiveExportQuality}
+          simulationMode={config.simulationMode}
           seed={config.seed}
           onTogglePlay={handleTogglePlay}
           onReset={handleReset}

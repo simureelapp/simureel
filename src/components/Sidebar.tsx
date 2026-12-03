@@ -225,6 +225,7 @@ export function Sidebar({
         <div className={`grid grid-cols-2 gap-1.5 ${disabled ? 'opacity-50 pointer-events-none' : ''}`}>
           {PRESETS.map((preset) => {
             const isActive = activePreset === preset.id;
+            const isFeaturedBlade = preset.id === 'blade-strings';
             return (
               <button
                 key={preset.id}
@@ -232,6 +233,8 @@ export function Sidebar({
                 onClick={() => onApplyPreset(preset.id)}
                 title={preset.tagline}
                 className={`relative overflow-hidden rounded-lg px-2.5 py-2 text-left border transition-all cursor-pointer ${
+                  isFeaturedBlade ? 'col-span-2' : ''
+                } ${
                   isActive
                     ? 'bg-zinc-800/90 border-violet-500/70 shadow-[0_0_16px_rgba(139,92,246,0.22)]'
                     : 'bg-zinc-900/70 border-zinc-800 hover:border-zinc-700 hover:bg-zinc-800/60'
@@ -242,13 +245,22 @@ export function Sidebar({
                 />
                 <div className="flex items-center justify-between gap-1.5">
                   <div className="text-[11px] font-semibold tracking-tight text-zinc-100 leading-tight whitespace-nowrap truncate">
+                    {isFeaturedBlade ? '⚔️ ' : ''}
                     {preset.name}
+                    {isFeaturedBlade ? ' (48 Strings)' : ''}
                   </div>
-                  {preset.proRequired && !isPro ? (
-                    <span className="text-[8.5px] font-bold uppercase px-1 py-px rounded bg-amber-500/20 text-amber-200 border border-amber-400/40 shrink-0">
-                      PRO
-                    </span>
-                  ) : null}
+                  <div className="flex items-center gap-1 shrink-0">
+                    {isFeaturedBlade ? (
+                      <span className="text-[8.5px] font-bold uppercase px-1 py-px rounded bg-emerald-500/20 text-emerald-300 border border-emerald-400/35">
+                        NEW
+                      </span>
+                    ) : null}
+                    {preset.proRequired && !isPro ? (
+                      <span className="text-[8.5px] font-bold uppercase px-1 py-px rounded bg-amber-500/20 text-amber-200 border border-amber-400/40">
+                        PRO
+                      </span>
+                    ) : null}
+                  </div>
                 </div>
               </button>
             );
@@ -263,23 +275,32 @@ export function Sidebar({
           <CollapsibleSection
             title="Simulation"
             icon={<Sliders className="w-3.5 h-3.5" />}
-            badge={`${config.ringCount} rings`}
+            badge={
+              config.simulationMode === 'blade-strings'
+                ? `${config.bladeTiers * config.stringsPerTier} strings`
+                : `${config.ringCount} rings`
+            }
             defaultOpen
           >
             <div className={`space-y-3.5 ${disabled ? 'opacity-50 pointer-events-none' : ''}`}>
-              {/* Simulation Mode Switcher (Classic Escape vs Hyper-Rings Shredder) */}
+              {/* 3-Option Simulation Mode Switcher */}
               <div className="space-y-1.5">
                 <div className="flex items-center justify-between text-xs">
                   <span className="text-zinc-300 font-medium">Simulation Mode</span>
                   <span className="font-mono text-[10.5px] text-cyan-300/90">
-                    {config.simulationMode === 'hyper-rings' ? 'Shredder' : 'Classic'}
+                    {config.simulationMode === 'blade-strings'
+                      ? 'ASMR Sword'
+                      : config.simulationMode === 'hyper-rings'
+                        ? 'Shredder'
+                        : 'Classic'}
                   </span>
                 </div>
-                <div className="grid grid-cols-2 gap-1 p-1 rounded-lg bg-zinc-900 border border-zinc-800">
+                <div className="grid grid-cols-3 gap-1 p-1 rounded-lg bg-zinc-900 border border-zinc-800">
                   {(
                     [
-                      { id: 'classic', label: 'Classic Escape' },
+                      { id: 'classic', label: 'Classic' },
                       { id: 'hyper-rings', label: 'Hyper-Rings' },
+                      { id: 'blade-strings', label: 'Blade vs. Strings' },
                     ] as { id: SimulationMode; label: string }[]
                   ).map((mode) => {
                     const active = config.simulationMode === mode.id;
@@ -288,7 +309,7 @@ export function Sidebar({
                         key={mode.id}
                         type="button"
                         onClick={() => onUpdateConfig('simulationMode', mode.id)}
-                        className={`py-1.5 px-2 rounded-md text-[11px] font-semibold transition-all cursor-pointer whitespace-nowrap ${
+                        className={`py-1.5 px-1 rounded-md text-[10px] font-semibold transition-all cursor-pointer whitespace-nowrap truncate ${
                           active
                             ? 'bg-gradient-to-r from-violet-600 to-cyan-600 text-white shadow-sm'
                             : 'text-zinc-400 hover:text-zinc-200 hover:bg-zinc-800/80'
@@ -301,167 +322,219 @@ export function Sidebar({
                 </div>
               </div>
 
-              <div className="space-y-1.5">
-                <div className="flex items-center justify-between text-xs">
-                  <span className="text-zinc-300 font-medium">Ball Count</span>
-                  <span className="font-mono text-[11px] text-zinc-400">
-                    {config.ballCount > 1 ? `${config.ballCount} Balls (Race)` : '1 Ball (Solo)'}
-                  </span>
-                </div>
-                <div className="grid grid-cols-4 gap-1.5 p-1 rounded-lg bg-zinc-900 border border-zinc-800">
-                  {BALL_COUNT_OPTIONS.map((count) => {
-                    const selected = config.ballCount === count;
-                    return (
-                      <button
-                        key={count}
-                        type="button"
-                        onClick={() => onUpdateConfig('ballCount', count)}
-                        className={`py-1.5 rounded-md text-xs font-semibold font-mono transition-all cursor-pointer ${
-                          selected
-                            ? 'bg-gradient-to-r from-violet-600 to-cyan-600 text-white shadow-sm'
-                            : 'text-zinc-400 hover:text-zinc-200 hover:bg-zinc-800/80'
-                        }`}
-                      >
-                        {count}
-                      </button>
-                    );
-                  })}
-                </div>
-              </div>
-
-              {config.ballCount > 1 ? (
-                <ToggleControl
-                  label="Ball-to-Ball Collisions"
-                  description="Balls bounce off each other mid-race"
-                  checked={config.ballCollisions}
-                  onChange={(v) => onUpdateConfig('ballCollisions', v)}
-                />
-              ) : null}
-
-              <SliderControl
-                label="Ring Count"
-                value={config.ringCount}
-                min={config.simulationMode === 'hyper-rings' ? 50 : 3}
-                max={config.simulationMode === 'hyper-rings' ? 500 : 30}
-                step={config.simulationMode === 'hyper-rings' ? 10 : 1}
-                displayValue={`${config.ringCount}`}
-                proBadge={
-                  config.simulationMode === 'hyper-rings' && !isPro ? '151–500 PRO' : undefined
-                }
-                onProBadgeClick={() => onRequirePro('hyper-rings-cap')}
-                onChange={(v) => onUpdateConfig('ringCount', v)}
-              />
-
-              <SliderControl
-                label="Rotation Speed"
-                value={config.rotationSpeed}
-                min={0.2}
-                max={3.0}
-                step={0.05}
-                displayValue={`${config.rotationSpeed.toFixed(2)}×`}
-                onChange={(v) => onUpdateConfig('rotationSpeed', v)}
-              />
-
-              <SliderControl
-                label="Gap Size"
-                value={config.gapSize}
-                min={25}
-                max={105}
-                step={1}
-                displayValue={`${config.gapSize}°`}
-                onChange={(v) => onUpdateConfig('gapSize', v)}
-              />
-
-              <SliderControl
-                label="Gravity"
-                value={config.gravity}
-                min={200}
-                max={2500}
-                step={25}
-                displayValue={`${config.gravity}`}
-                onChange={(v) => onUpdateConfig('gravity', v)}
-              />
-
-              <SliderControl
-                label="Bounciness"
-                value={config.bounciness}
-                min={0.75}
-                max={1.08}
-                step={0.01}
-                displayValue={`${Math.round(config.bounciness * 100)}%`}
-                onChange={(v) => onUpdateConfig('bounciness', v)}
-              />
-
-              <SliderControl
-                label="Ball Size"
-                value={config.ballSize}
-                min={12}
-                max={44}
-                step={1}
-                displayValue={`${config.ballSize}px`}
-                onChange={(v) => onUpdateConfig('ballSize', v)}
-              />
-
-              <div className="pt-1 border-t border-zinc-800/80 space-y-3">
-                <ToggleControl
-                  label="Grow on Bounce"
-                  description="Ball expands slightly with every solid hit"
-                  checked={config.growOnBounce}
-                  onChange={(v) => onUpdateConfig('growOnBounce', v)}
-                />
-
-                {config.growOnBounce ? (
+              {config.simulationMode === 'blade-strings' ? (
+                <>
                   <SliderControl
-                    label="Growth per Bounce"
-                    value={config.growthPerBounce}
-                    min={0.1}
-                    max={2.5}
+                    label="Color Tiers"
+                    value={config.bladeTiers}
+                    min={1}
+                    max={10}
+                    step={1}
+                    displayValue={`${config.bladeTiers} tiers (${config.bladeTiers * config.stringsPerTier})`}
+                    proBadge={!isPro ? '4–10 PRO' : undefined}
+                    onProBadgeClick={() => onRequirePro('blade-tiers-cap')}
+                    onChange={(v) => onUpdateConfig('bladeTiers', v)}
+                  />
+
+                  <SliderControl
+                    label="Gravity"
+                    value={config.gravity}
+                    min={500}
+                    max={2200}
+                    step={25}
+                    displayValue={`${config.gravity}`}
+                    onChange={(v) => onUpdateConfig('gravity', v)}
+                  />
+
+                  <SliderControl
+                    label="Trampoline Bounce"
+                    value={config.bounciness}
+                    min={0.84}
+                    max={1.16}
+                    step={0.01}
+                    displayValue={`${Math.round(config.bounciness * 100)}%`}
+                    onChange={(v) => onUpdateConfig('bounciness', v)}
+                  />
+
+                  <div className="pt-1 border-t border-zinc-800/70">
+                    <SliderControl
+                      label="Outro Duration"
+                      value={config.outroDuration}
+                      min={1.5}
+                      max={10.0}
+                      step={0.5}
+                      displayValue={`${config.outroDuration.toFixed(1)}s`}
+                      onChange={(v) => onUpdateConfig('outroDuration', v)}
+                    />
+                  </div>
+                </>
+              ) : (
+                <>
+                  <div className="space-y-1.5">
+                    <div className="flex items-center justify-between text-xs">
+                      <span className="text-zinc-300 font-medium">Ball Count</span>
+                      <span className="font-mono text-[11px] text-zinc-400">
+                        {config.ballCount > 1 ? `${config.ballCount} Balls (Race)` : '1 Ball (Solo)'}
+                      </span>
+                    </div>
+                    <div className="grid grid-cols-4 gap-1.5 p-1 rounded-lg bg-zinc-900 border border-zinc-800">
+                      {BALL_COUNT_OPTIONS.map((count) => {
+                        const selected = config.ballCount === count;
+                        return (
+                          <button
+                            key={count}
+                            type="button"
+                            onClick={() => onUpdateConfig('ballCount', count)}
+                            className={`py-1.5 rounded-md text-xs font-semibold font-mono transition-all cursor-pointer ${
+                              selected
+                                ? 'bg-gradient-to-r from-violet-600 to-cyan-600 text-white shadow-sm'
+                                : 'text-zinc-400 hover:text-zinc-200 hover:bg-zinc-800/80'
+                            }`}
+                          >
+                            {count}
+                          </button>
+                        );
+                      })}
+                    </div>
+                  </div>
+
+                  {config.ballCount > 1 ? (
+                    <ToggleControl
+                      label="Ball-to-Ball Collisions"
+                      description="Balls bounce off each other mid-race"
+                      checked={config.ballCollisions}
+                      onChange={(v) => onUpdateConfig('ballCollisions', v)}
+                    />
+                  ) : null}
+
+                  <SliderControl
+                    label="Ring Count"
+                    value={config.ringCount}
+                    min={config.simulationMode === 'hyper-rings' ? 50 : 3}
+                    max={config.simulationMode === 'hyper-rings' ? 500 : 30}
+                    step={config.simulationMode === 'hyper-rings' ? 10 : 1}
+                    displayValue={`${config.ringCount}`}
+                    proBadge={
+                      config.simulationMode === 'hyper-rings' && !isPro ? '151–500 PRO' : undefined
+                    }
+                    onProBadgeClick={() => onRequirePro('hyper-rings-cap')}
+                    onChange={(v) => onUpdateConfig('ringCount', v)}
+                  />
+
+                  <SliderControl
+                    label="Rotation Speed"
+                    value={config.rotationSpeed}
+                    min={0.2}
+                    max={3.0}
                     step={0.05}
-                    displayValue={`+${config.growthPerBounce.toFixed(2)}px`}
-                    onChange={(v) => onUpdateConfig('growthPerBounce', v)}
+                    displayValue={`${config.rotationSpeed.toFixed(2)}×`}
+                    onChange={(v) => onUpdateConfig('rotationSpeed', v)}
                   />
-                ) : null}
 
-                <ToggleControl
-                  label="Speed Up on Bounce"
-                  description="Builds tension & velocity on each impact"
-                  checked={config.speedUpOnBounce}
-                  onChange={(v) => onUpdateConfig('speedUpOnBounce', v)}
-                />
-
-                <div className="pt-1 border-t border-zinc-800/70">
                   <SliderControl
-                    label="Outro Duration"
-                    value={config.outroDuration}
-                    min={1.5}
-                    max={10.0}
-                    step={0.5}
-                    displayValue={`${config.outroDuration.toFixed(1)}s`}
-                    onChange={(v) => onUpdateConfig('outroDuration', v)}
+                    label="Gap Size"
+                    value={config.gapSize}
+                    min={25}
+                    max={105}
+                    step={1}
+                    displayValue={`${config.gapSize}°`}
+                    onChange={(v) => onUpdateConfig('gapSize', v)}
                   />
-                </div>
-              </div>
+
+                  <SliderControl
+                    label="Gravity"
+                    value={config.gravity}
+                    min={200}
+                    max={2500}
+                    step={25}
+                    displayValue={`${config.gravity}`}
+                    onChange={(v) => onUpdateConfig('gravity', v)}
+                  />
+
+                  <SliderControl
+                    label="Bounciness"
+                    value={config.bounciness}
+                    min={0.75}
+                    max={1.08}
+                    step={0.01}
+                    displayValue={`${Math.round(config.bounciness * 100)}%`}
+                    onChange={(v) => onUpdateConfig('bounciness', v)}
+                  />
+
+                  <SliderControl
+                    label="Ball Size"
+                    value={config.ballSize}
+                    min={12}
+                    max={44}
+                    step={1}
+                    displayValue={`${config.ballSize}px`}
+                    onChange={(v) => onUpdateConfig('ballSize', v)}
+                  />
+
+                  <div className="pt-1 border-t border-zinc-800/80 space-y-3">
+                    <ToggleControl
+                      label="Grow on Bounce"
+                      description="Ball expands slightly with every solid hit"
+                      checked={config.growOnBounce}
+                      onChange={(v) => onUpdateConfig('growOnBounce', v)}
+                    />
+
+                    {config.growOnBounce ? (
+                      <SliderControl
+                        label="Growth per Bounce"
+                        value={config.growthPerBounce}
+                        min={0.1}
+                        max={2.5}
+                        step={0.05}
+                        displayValue={`+${config.growthPerBounce.toFixed(2)}px`}
+                        onChange={(v) => onUpdateConfig('growthPerBounce', v)}
+                      />
+                    ) : null}
+
+                    <ToggleControl
+                      label="Speed Up on Bounce"
+                      description="Builds tension & velocity on each impact"
+                      checked={config.speedUpOnBounce}
+                      onChange={(v) => onUpdateConfig('speedUpOnBounce', v)}
+                    />
+
+                    <div className="pt-1 border-t border-zinc-800/70">
+                      <SliderControl
+                        label="Outro Duration"
+                        value={config.outroDuration}
+                        min={1.5}
+                        max={10.0}
+                        step={0.5}
+                        displayValue={`${config.outroDuration.toFixed(1)}s`}
+                        onChange={(v) => onUpdateConfig('outroDuration', v)}
+                      />
+                    </div>
+                  </div>
+                </>
+              )}
             </div>
           </CollapsibleSection>
         </div>
 
         {/* 2. Balls & Skins + 3. Visuals Sections */}
         <div className={mobileTab === 'balls' ? 'block' : 'hidden md:block'}>
-          <CollapsibleSection
-            title="Balls & Skins"
-            icon={<Swords className="w-3.5 h-3.5" />}
-            badge={config.ballCount > 1 ? `${config.ballCount} racers` : 'Custom skin'}
-            defaultOpen
-          >
-            <BallSkinsPanel
-              ballCount={config.ballCount}
-              balls={config.balls}
-              disabled={disabled}
-              isPro={isPro}
-              onRequirePro={onRequirePro}
-              onUpdateBall={onUpdateBall}
-            />
-          </CollapsibleSection>
+          {config.simulationMode !== 'blade-strings' ? (
+            <CollapsibleSection
+              title="Balls & Skins"
+              icon={<Swords className="w-3.5 h-3.5" />}
+              badge={config.ballCount > 1 ? `${config.ballCount} racers` : 'Custom skin'}
+              defaultOpen
+            >
+              <BallSkinsPanel
+                ballCount={config.ballCount}
+                balls={config.balls}
+                disabled={disabled}
+                isPro={isPro}
+                onRequirePro={onRequirePro}
+                onUpdateBall={onUpdateBall}
+              />
+            </CollapsibleSection>
+          ) : null}
 
           <CollapsibleSection
             title="Visuals"

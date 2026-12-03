@@ -4,7 +4,13 @@ import type {
   LoadedMusicTrack,
   ScaleType,
 } from '../types/simulation';
-import type { BounceEvent, ShatterEvent } from './physics';
+import type {
+  BladeBounceEvent,
+  BladeLevelUpEvent,
+  BladeSliceEvent,
+  BounceEvent,
+  ShatterEvent,
+} from './physics';
 
 // MIDI note arrays spanning multiple octaves for rich ascending progressions
 const SCALES: Record<ScaleType, number[]> = {
@@ -74,6 +80,8 @@ export class AudioEngine {
   private clarityHoldUntil = 0;
   private lastShatterSoundTime = 0;
   private shatterArpStep = 0;
+  private lastBladeSliceTime = 0;
+  private bladeSliceStep = 0;
 
   public setConfig(cfg: AudioEngineConfig): void {
     const prevMode = this.audioMode;
@@ -119,6 +127,8 @@ export class AudioEngine {
     this.clarityHoldUntil = 0;
     this.lastShatterSoundTime = 0;
     this.shatterArpStep = 0;
+    this.lastBladeSliceTime = 0;
+    this.bladeSliceStep = 0;
   }
 
   public hasLoadedMusic(): boolean {
@@ -791,6 +801,259 @@ export class AudioEngine {
 
       osc.start(start);
       osc.stop(start + duration + 0.03);
+    });
+  }
+
+  public playBladeBounce(event: BladeBounceEvent): void {
+    if (!this.ctx || this.ctx.state !== 'running' || !this.dryGain || !this.reverbSend) {
+      return;
+    }
+
+    if (this.audioMode === 'music') {
+      if (this.filterTriggerMode === 'bounce') {
+        this.triggerClarityBurst(false);
+      } else {
+        this.smoothMuffleAfterBounce();
+      }
+      if (this.keepMusicSfx) {
+        this.playSubtleImpactThud(event.pan, event.intensity, false);
+      }
+      return;
+    }
+
+    const now = this.ctx.currentTime;
+    const intensity = Math.max(0.25, Math.min(1, event.intensity));
+    // Subtle pitch rise across deeper tiers so every layer feels alive
+    const tierShift = 1 + Math.min(9, event.tierIndex) * 0.045;
+    const fStart = 128 * tierShift;
+    const fPeak = (245 + intensity * 38) * tierShift;
+    const fRest = 176 * tierShift;
+
+    const panner = this.ctx.createStereoPanner();
+    panner.pan.setValueAtTime(Math.max(-0.8, Math.min(0.8, event.pan)), now);
+    panner.connect(this.dryGain);
+    panner.connect(this.reverbSend);
+
+    // Warm elastic trampoline "boing / twang" (pitch-bent sine + triangle body)
+    const bodyOsc = this.ctx.createOscillator();
+    bodyOsc.type = 'sine';
+    bodyOsc.frequency.setValueAtTime(fStart, now);
+    bodyOsc.frequency.exponentialRampToValueAtTime(fPeak, now + 0.055);
+    bodyOsc.frequency.exponentialRampToValueAtTime(fRest, now + 0.24);
+
+    const twangOsc = this.ctx.createOscillator();
+    twangOsc.type = 'triangle';
+    twangOsc.frequency.setValueAtTime(fStart * 1.5, now);
+    twangOsc.frequency.exponentialRampToValueAtTime(fPeak * 1.5, now + 0.05);
+    twangOsc.frequency.exponentialRampToValueAtTime(fRest * 1.5, now + 0.2);
+
+    const twangGain = this.ctx.createGain();
+    twangGain.gain.setValueAtTime(0.32, now);
+    twangGain.gain.exponentialRampToValueAtTime(0.001, now + 0.16);
+
+    const filter = this.ctx.createBiquadFilter();
+    filter.type = 'lowpass';
+    filter.Q.value = 1.2;
+    filter.frequency.setValueAtTime(1250 + intensity * 550, now);
+    filter.frequency.exponentialRampToValueAtTime(380, now + 0.24);
+
+    const env = this.ctx.createGain();
+    const peakGain = 0.16 + intensity * 0.13;
+    env.gain.setValueAtTime(0.0001, now);
+    env.gain.linearRampToValueAtTime(peakGain, now + 0.008);
+    env.gain.exponentialRampToValueAtTime(0.0001, now + 0.27);
+
+    bodyOsc.connect(filter);
+    twangOsc.connect(twangGain);
+    twangGain.connect(filter);
+    filter.connect(env);
+    env.connect(panner);
+
+    bodyOsc.start(now);
+    twangOsc.start(now);
+    bodyOsc.stop(now + 0.29);
+    twangOsc.stop(now + 0.29);
+  }
+
+  public playBladeSlice(event: BladeSliceEvent): void {
+    if (!this.ctx || this.ctx.state !== 'running' || !this.dryGain || !this.reverbSend) {
+      return;
+    }
+
+    if (this.audioMode === 'music') {
+      this.triggerClarityBurst(event.isFinal);
+      if (this.keepMusicSfx) {
+        this.playSubtleImpactThud(event.pan, 1, true);
+      }
+      return;
+    }
+
+    const now = this.ctx.currentTime;
+    const sinceLast = now - this.lastBladeSliceTime;
+
+    // 45ms throttle on rapid multi-string bursts to keep audio crisp & clip-free
+    if (!event.isFinal && sinceLast < 0.045) {
+      return;
+    }
+    this.lastBladeSliceTime = now;
+
+    if (sinceLast < 0.55) {
+      this.bladeSliceStep++;
+    } else {
+      this.bladeSliceStep = event.tierIndex % 5;
+    }
+
+    const panner = this.ctx.createStereoPanner();
+    panner.pan.setValueAtTime(Math.max(-0.75, Math.min(0.75, event.pan)), now);
+    panner.connect(this.dryGain);
+    panner.connect(this.reverbSend);
+
+    // 1. Ultra-short high-pass metallic "shing / snip" transient (30ms)
+    if (this.noiseBuffer) {
+      const noise = this.ctx.createBufferSource();
+      noise.buffer = this.noiseBuffer;
+
+      const hp = this.ctx.createBiquadFilter();
+      hp.type = 'highpass';
+      hp.frequency.setValueAtTime(4400, now);
+      hp.Q.value = 1.1;
+
+      const nGain = this.ctx.createGain();
+      nGain.gain.setValueAtTime(0.0001, now);
+      nGain.gain.linearRampToValueAtTime(0.11, now + 0.003);
+      nGain.gain.exponentialRampToValueAtTime(0.0001, now + 0.032);
+
+      noise.connect(hp);
+      hp.connect(nGain);
+      nGain.connect(panner);
+      noise.start(now);
+      noise.stop(now + 0.038);
+    }
+
+    const snipOsc = this.ctx.createOscillator();
+    snipOsc.type = 'sine';
+    snipOsc.frequency.setValueAtTime(3200, now);
+    snipOsc.frequency.exponentialRampToValueAtTime(5600, now + 0.026);
+    const snipGain = this.ctx.createGain();
+    snipGain.gain.setValueAtTime(0.0001, now);
+    snipGain.gain.linearRampToValueAtTime(0.045, now + 0.003);
+    snipGain.gain.exponentialRampToValueAtTime(0.0001, now + 0.03);
+    snipOsc.connect(snipGain);
+    snipGain.connect(panner);
+    snipOsc.start(now);
+    snipOsc.stop(now + 0.034);
+
+    // 2. Clean crystal harp / marimba note stepping up the pentatonic scale
+    const notes = SCALES[this.scale];
+    const noteIdx = this.bladeSliceStep % notes.length;
+    const octaveLift = this.bladeSliceStep >= notes.length ? 12 : 0;
+    const midi = Math.min(96, notes[noteIdx] + octaveLift);
+    const freq = midiToFreq(midi);
+
+    const harpOsc = this.ctx.createOscillator();
+    harpOsc.type = 'sine';
+    harpOsc.frequency.setValueAtTime(freq, now);
+
+    const overtoneOsc = this.ctx.createOscillator();
+    overtoneOsc.type = 'triangle';
+    overtoneOsc.frequency.setValueAtTime(freq * 2, now);
+
+    const overtoneGain = this.ctx.createGain();
+    overtoneGain.gain.setValueAtTime(0.18, now);
+    overtoneGain.gain.exponentialRampToValueAtTime(0.0008, now + 0.11);
+
+    const harpEnv = this.ctx.createGain();
+    harpEnv.gain.setValueAtTime(0.0001, now);
+    harpEnv.gain.linearRampToValueAtTime(0.16, now + 0.005);
+    harpEnv.gain.exponentialRampToValueAtTime(0.0001, now + 0.34);
+
+    harpOsc.connect(harpEnv);
+    overtoneOsc.connect(overtoneGain);
+    overtoneGain.connect(harpEnv);
+    harpEnv.connect(panner);
+
+    harpOsc.start(now);
+    overtoneOsc.start(now);
+    harpOsc.stop(now + 0.36);
+    overtoneOsc.stop(now + 0.36);
+
+    // 3. Final Victory Chime: warm resonant major-9th resolution chord
+    if (event.isFinal) {
+      const victoryMidis = [60, 64, 67, 71, 74, 84]; // Cmaj9 + octave shimmer
+      victoryMidis.forEach((vMidi, idx) => {
+        if (!this.ctx) return;
+        const start = now + 0.04 + idx * 0.055;
+        const vFreq = midiToFreq(vMidi);
+        const dur = 1.65;
+
+        const vOsc = this.ctx.createOscillator();
+        vOsc.type = idx % 2 === 0 ? 'sine' : 'triangle';
+        vOsc.frequency.setValueAtTime(vFreq, start);
+
+        const vGain = this.ctx.createGain();
+        vGain.gain.setValueAtTime(0.0001, start);
+        vGain.gain.linearRampToValueAtTime(idx === 0 ? 0.14 : 0.1, start + 0.014);
+        vGain.gain.exponentialRampToValueAtTime(0.0001, start + dur);
+
+        vOsc.connect(vGain);
+        vGain.connect(panner);
+        vOsc.start(start);
+        vOsc.stop(start + dur + 0.04);
+      });
+    }
+  }
+
+  public playBladeLevelUp(event: BladeLevelUpEvent): void {
+    if (!this.ctx || this.ctx.state !== 'running' || !this.dryGain || !this.reverbSend) {
+      return;
+    }
+
+    if (this.audioMode === 'music') {
+      this.triggerClarityBurst(false);
+      return;
+    }
+
+    const now = this.ctx.currentTime;
+    const panner = this.ctx.createStereoPanner();
+    panner.pan.setValueAtTime(Math.max(-0.5, Math.min(0.5, event.pan)), now);
+    panner.connect(this.dryGain);
+    panner.connect(this.reverbSend);
+
+    // Shimmering 3-note ascending major-9th synth chime (root, 5th, 9th)
+    const rootMidi = Math.min(76, 62 + Math.min(8, event.level - 2) * 2);
+    const intervals = [0, 7, 14];
+    intervals.forEach((semi, idx) => {
+      if (!this.ctx) return;
+      const start = now + idx * 0.048;
+      const freq = midiToFreq(rootMidi + semi);
+      const dur = 0.72;
+
+      const osc = this.ctx.createOscillator();
+      osc.type = 'sine';
+      osc.frequency.setValueAtTime(freq, start);
+
+      const bell = this.ctx.createOscillator();
+      bell.type = 'triangle';
+      bell.frequency.setValueAtTime(freq * 2, start);
+
+      const bellGain = this.ctx.createGain();
+      bellGain.gain.setValueAtTime(0.2, start);
+      bellGain.gain.exponentialRampToValueAtTime(0.0008, start + 0.24);
+
+      const env = this.ctx.createGain();
+      env.gain.setValueAtTime(0.0001, start);
+      env.gain.linearRampToValueAtTime(0.14, start + 0.008);
+      env.gain.exponentialRampToValueAtTime(0.0001, start + dur);
+
+      osc.connect(env);
+      bell.connect(bellGain);
+      bellGain.connect(env);
+      env.connect(panner);
+
+      osc.start(start);
+      bell.start(start);
+      osc.stop(start + dur + 0.03);
+      bell.stop(start + dur + 0.03);
     });
   }
 
