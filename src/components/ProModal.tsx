@@ -79,7 +79,7 @@ const PRO_BENEFITS = [
   {
     icon: ShieldCheck,
     title: 'Zero Watermark & Clean Outro',
-    desc: 'Remove "Made with SimuReel" & Outro CTA with full commercial/creator rights',
+    desc: 'Remove "simureel.vercel.app" watermark & Outro CTA with full commercial/creator rights',
   },
   {
     icon: ImageIcon,

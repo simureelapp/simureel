@@ -988,8 +988,8 @@ export class PhysicsEngine {
       this.counterPop = 0.85;
     }
 
-    // Crisp horizontal neon slice sparks at cut point
-    const sparkCount = isFinal ? 36 : 16;
+    // Crisp horizontal neon slice sparks at cut point (lightweight for zero victory stutter)
+    const sparkCount = isFinal ? 18 : 14;
     for (let i = 0; i < sparkCount; i++) {
       const goRight = i % 2 === 0;
       const baseAngle = goRight ? 0 : Math.PI;
@@ -1185,26 +1185,27 @@ export class PhysicsEngine {
   }
 
   private spawnBladeVictoryBurst(blade: NeonBlade): void {
-    const burstCount = 120;
+    // Lightweight <= 44-particle burst keeps the exact victory frame locked at 60 FPS
+    const burstCount = 44;
     for (let i = 0; i < burstCount; i++) {
       const angle = this.rng() * Math.PI * 2;
-      const speed = 220 + this.rng() * 760;
+      const speed = 220 + this.rng() * 720;
       const tc = getBladeTierColor(this.config.colorTheme, i % 8, 8);
-      const maxLife = 0.95 + this.rng() * 0.9;
-      this.particles.push({
+      const maxLife = 0.85 + this.rng() * 0.75;
+      this.pushParticle({
         x: i % 3 === 0 ? CENTER_X : blade.x,
         y: i % 3 === 0 ? this.cameraY + CENTER_Y : blade.y,
         vx: Math.cos(angle) * speed,
-        vy: Math.sin(angle) * speed - 140,
-        size: 4 + this.rng() * 6.5,
+        vy: Math.sin(angle) * speed - 130,
+        size: 3.5 + this.rng() * 5.5,
         color: i % 5 === 0 ? '#ffffff' : i % 2 === 0 ? blade.color : tc.stroke,
         alpha: 1,
         life: maxLife,
         maxLife,
-        kind: i % 2 === 0 ? 'confetti' : 'spark',
-        rotation: this.rng() * Math.PI * 2,
-        vRot: (this.rng() - 0.5) * 12,
-        length: 12 + this.rng() * 14,
+        kind: 'spark',
+        rotation: 0,
+        vRot: 0,
+        length: 0,
       });
     }
 
@@ -1212,46 +1213,46 @@ export class PhysicsEngine {
       x: blade.x,
       y: blade.y,
       radius: 40,
-      maxRadius: 560,
+      maxRadius: 540,
       color: '#ffffff',
-      alpha: 0.95,
-      lineWidth: 7,
+      alpha: 0.92,
+      lineWidth: 6,
     });
     this.shockwaves.push({
       x: CENTER_X,
       y: this.cameraY + CENTER_Y,
       radius: 90,
-      maxRadius: 720,
+      maxRadius: 680,
       color: blade.color,
-      alpha: 0.85,
-      lineWidth: 5,
+      alpha: 0.8,
+      lineWidth: 4.5,
     });
   }
 
   private spawnBladeOutroPulseBurst(): void {
     const blade = this.blade;
     if (!blade) return;
-    const count = 26;
+    const count = 16;
     for (let i = 0; i < count; i++) {
       const angle = this.rng() * Math.PI * 2;
-      const speed = 150 + this.rng() * 420;
+      const speed = 150 + this.rng() * 400;
       const tc = getBladeTierColor(this.config.colorTheme, Math.floor(this.rng() * 8), 8);
-      const maxLife = 0.65 + this.rng() * 0.65;
+      const maxLife = 0.6 + this.rng() * 0.55;
       const fromCenter = i % 3 === 0;
-      this.particles.push({
-        x: fromCenter ? CENTER_X + (this.rng() - 0.5) * 280 : blade.x,
-        y: fromCenter ? this.cameraY + CENTER_Y + (this.rng() - 0.5) * 160 : blade.y,
+      this.pushParticle({
+        x: fromCenter ? CENTER_X + (this.rng() - 0.5) * 260 : blade.x,
+        y: fromCenter ? this.cameraY + CENTER_Y + (this.rng() - 0.5) * 150 : blade.y,
         vx: Math.cos(angle) * speed,
         vy: Math.sin(angle) * speed - 70,
-        size: 3 + this.rng() * 4.5,
+        size: 3 + this.rng() * 4,
         color: i % 4 === 0 ? '#ffffff' : i % 2 === 0 ? blade.color : tc.stroke,
-        alpha: 0.9,
+        alpha: 0.88,
         life: maxLife,
         maxLife,
-        kind: i % 3 === 0 ? 'confetti' : 'spark',
-        rotation: this.rng() * Math.PI * 2,
-        vRot: (this.rng() - 0.5) * 10,
-        length: 9 + this.rng() * 10,
+        kind: 'spark',
+        rotation: 0,
+        vRot: 0,
+        length: 0,
       });
     }
 
@@ -1259,9 +1260,9 @@ export class PhysicsEngine {
       x: CENTER_X,
       y: this.cameraY + CENTER_Y,
       radius: 85,
-      maxRadius: 500,
+      maxRadius: 480,
       color: blade.color,
-      alpha: 0.42,
+      alpha: 0.4,
       lineWidth: 3.5,
     });
   }
@@ -1765,7 +1766,7 @@ export class PhysicsEngine {
     } else {
       const halfGap = ring.gapAngle * 0.5;
       const solidSpan = Math.PI * 2 - ring.gapAngle;
-      const shardCount = isFinal ? 40 : 32;
+      const shardCount = isFinal ? 18 : 26;
 
       for (let i = 0; i < shardCount; i++) {
         const frac = (i + 0.5) / shardCount;
@@ -1883,31 +1884,32 @@ export class PhysicsEngine {
       this.config.simulationMode === 'hyper-rings'
         ? 1 / Math.max(1e-9, this.cameraScale)
         : 1;
-    const burstCount = 125;
+    // Cap victory celebration burst to <= 44 lightweight sparks so the exact victory frame never drops below 60 FPS
+    const burstCount = 44;
     for (let i = 0; i < burstCount; i++) {
       const angle = this.rng() * Math.PI * 2;
-      const speed = (220 + this.rng() * 800) * worldScale;
+      const speed = (220 + this.rng() * 760) * worldScale;
       const rc = getRingColor(this.config.colorTheme, i % 12, 12);
-      const maxLife = 0.95 + this.rng() * 0.9;
+      const maxLife = 0.85 + this.rng() * 0.8;
       const originX = i % 3 === 0 ? CENTER_X : winner.x;
       const originY = i % 3 === 0 ? CENTER_Y : winner.y;
       const color =
         i % 5 === 0 ? '#ffffff' : i % 2 === 0 ? winner.color : rc.stroke;
 
-      this.particles.push({
+      this.pushParticle({
         x: originX,
         y: originY,
         vx: Math.cos(angle) * speed,
         vy: Math.sin(angle) * speed - 120 * worldScale,
-        size: (4 + this.rng() * 7) * worldScale,
+        size: (3.5 + this.rng() * 5.5) * worldScale,
         color,
         alpha: 1,
         life: maxLife,
         maxLife,
-        kind: i % 2 === 0 ? 'confetti' : 'spark',
-        rotation: this.rng() * Math.PI * 2,
-        vRot: (this.rng() - 0.5) * 12,
-        length: (12 + this.rng() * 14) * worldScale,
+        kind: 'spark',
+        rotation: 0,
+        vRot: 0,
+        length: 0,
       });
     }
 
@@ -1915,19 +1917,19 @@ export class PhysicsEngine {
       x: winner.x,
       y: winner.y,
       radius: winner.radius,
-      maxRadius: 460 * worldScale,
+      maxRadius: 440 * worldScale,
       color: '#ffffff',
-      alpha: 0.95,
-      lineWidth: 7,
+      alpha: 0.9,
+      lineWidth: 6,
     });
     this.shockwaves.push({
       x: CENTER_X,
       y: CENTER_Y,
-      radius: 472 * worldScale,
-      maxRadius: 780 * worldScale,
+      radius: 440 * worldScale,
+      maxRadius: 720 * worldScale,
       color: winner.color,
-      alpha: 0.8,
-      lineWidth: 5,
+      alpha: 0.78,
+      lineWidth: 4.5,
     });
   }
 
@@ -1939,31 +1941,31 @@ export class PhysicsEngine {
         ? 1 / Math.max(1e-9, this.cameraScale)
         : 1;
 
-    // Periodic subtle celebratory fireworks around the ball & center so 5-10s drops stay kinetic
-    const count = 28;
+    // Periodic lightweight celebratory fireworks around the ball & center
+    const count = 16;
     for (let i = 0; i < count; i++) {
       const angle = this.rng() * Math.PI * 2;
-      const speed = (150 + this.rng() * 440) * worldScale;
+      const speed = (150 + this.rng() * 420) * worldScale;
       const rc = getRingColor(this.config.colorTheme, Math.floor(this.rng() * 12), 12);
-      const maxLife = 0.65 + this.rng() * 0.65;
+      const maxLife = 0.6 + this.rng() * 0.55;
       const fromCenter = i % 3 === 0;
       const ox = fromCenter ? CENTER_X + (this.rng() - 0.5) * 260 * worldScale : focusBall.x;
       const oy = fromCenter ? CENTER_Y + (this.rng() - 0.5) * 140 * worldScale : focusBall.y;
 
-      this.particles.push({
+      this.pushParticle({
         x: ox,
         y: oy,
         vx: Math.cos(angle) * speed,
         vy: Math.sin(angle) * speed - 70 * worldScale,
-        size: (3 + this.rng() * 4.5) * worldScale,
+        size: (3 + this.rng() * 4) * worldScale,
         color: i % 4 === 0 ? '#ffffff' : i % 2 === 0 ? focusBall.color : rc.stroke,
-        alpha: 0.9,
+        alpha: 0.88,
         life: maxLife,
         maxLife,
-        kind: i % 3 === 0 ? 'confetti' : 'spark',
-        rotation: this.rng() * Math.PI * 2,
-        vRot: (this.rng() - 0.5) * 10,
-        length: (9 + this.rng() * 10) * worldScale,
+        kind: 'spark',
+        rotation: 0,
+        vRot: 0,
+        length: 0,
       });
     }
 
@@ -1971,9 +1973,9 @@ export class PhysicsEngine {
       x: CENTER_X,
       y: CENTER_Y,
       radius: 90 * worldScale,
-      maxRadius: 520 * worldScale,
+      maxRadius: 500 * worldScale,
       color: focusBall.color,
-      alpha: 0.42,
+      alpha: 0.4,
       lineWidth: 3.5,
     });
   }

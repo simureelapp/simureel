@@ -1091,10 +1091,10 @@ export function Sidebar({
                   onChange={handleToggleOutroCta}
                 />
                 <ToggleControl
-                  label="Bottom Watermark"
+                  label="Watermark (simureel.vercel.app)"
                   description={
                     isPro
-                      ? 'Subtle "Made with SimuReel" footer'
+                      ? 'Displays subtle "simureel.vercel.app" URL footer'
                       : 'Always ON in Free plan — upgrade to remove'
                   }
                   checked={isPro ? config.showWatermark : true}

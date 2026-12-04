@@ -241,6 +241,7 @@ export function App() {
     let rafId = 0;
     let lastTimestamp = performance.now();
     let hudAccumulator = 0;
+    let wasEscaped = false;
 
     const tick = (now: number) => {
       const dt = Math.min((now - lastTimestamp) / 1000, 0.05);
@@ -261,8 +262,13 @@ export function App() {
         renderer.render(ctx, engine, renderCfg);
       }
 
+      // Decouple React HUD re-renders from the exact victory transition frame & throttle while recording
+      const justTriggeredVictory = engine.escapedAll && !wasEscaped;
+      wasEscaped = engine.escapedAll;
+
       hudAccumulator += dt;
-      if (hudAccumulator >= 0.08) {
+      const hudInterval = isRecordingRef.current ? 0.22 : 0.08;
+      if (hudAccumulator >= hudInterval && !justTriggeredVictory) {
         hudAccumulator = 0;
         setStats(engine.getStats());
         if (isRecordingRef.current) {

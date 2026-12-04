@@ -790,16 +790,24 @@ export class CanvasRenderer {
     if (engine.shockwaves.length === 0) return;
     const scale = engine.cameraScale;
     ctx.save();
+    ctx.shadowBlur = 0;
     for (const sw of engine.shockwaves) {
       const screenR = sw.radius * scale;
       if (screenR > 1250 || screenR < 1) continue;
       const sx = CENTER_X + (sw.x - CENTER_X) * scale;
       const sy = CENTER_Y + (sw.y - CENTER_Y) * scale;
-      ctx.globalAlpha = Math.max(0, sw.alpha);
+      const a = Math.max(0, sw.alpha);
+
+      // Fast zero-shadowBlur layered neon shockwave ring
       ctx.strokeStyle = sw.color;
+      ctx.globalAlpha = a * 0.25;
+      ctx.lineWidth = sw.lineWidth * 3;
+      ctx.beginPath();
+      ctx.arc(sx, sy, screenR, 0, Math.PI * 2);
+      ctx.stroke();
+
+      ctx.globalAlpha = a;
       ctx.lineWidth = sw.lineWidth;
-      ctx.shadowColor = sw.color;
-      ctx.shadowBlur = 20;
       ctx.beginPath();
       ctx.arc(sx, sy, screenR, 0, Math.PI * 2);
       ctx.stroke();
@@ -910,18 +918,20 @@ export class CanvasRenderer {
     const isHyper = config.simulationMode === 'hyper-rings';
     const scale = engine.cameraScale;
     ctx.save();
+    ctx.shadowBlur = 0;
+    ctx.lineCap = 'round';
 
-    if (isHyper && !engine.escapedAll) {
-      // Zero-shadow fast screen-projected spark batch for locked 60fps shredding
-      ctx.shadowBlur = 0;
+    if (isHyper) {
+      // Zero-shadow fast screen-projected spark batch (active & victory frames stay locked 60 FPS)
       for (const p of engine.particles) {
         const sx = CENTER_X + (p.x - CENTER_X) * scale;
         const sy = CENTER_Y + (p.y - CENTER_Y) * scale;
         if (sx < -60 || sx > CANVAS_WIDTH + 60 || sy < -60 || sy > CANVAS_HEIGHT + 60) {
           continue;
         }
-        const sr = Math.max(1.2, Math.min(10, p.size * scale)) * (0.45 + 0.55 * p.alpha);
-        ctx.globalAlpha = Math.max(0, Math.min(1, p.alpha));
+        const alpha = Math.max(0, Math.min(1, p.alpha));
+        const sr = Math.max(1.4, Math.min(10, p.size * scale)) * (0.45 + 0.55 * alpha);
+        ctx.globalAlpha = alpha;
         ctx.fillStyle = p.color;
         ctx.beginPath();
         ctx.arc(sx, sy, sr, 0, Math.PI * 2);
@@ -937,35 +947,33 @@ export class CanvasRenderer {
       if (sx < -80 || sx > CANVAS_WIDTH + 80 || sy < -80 || sy > CANVAS_HEIGHT + 80) {
         continue;
       }
-      const sSize = Math.max(1.5, Math.min(18, p.size * scale));
-      const sLength = Math.max(4, Math.min(36, p.length * scale));
+      const alpha = Math.max(0, Math.min(1, p.alpha));
+      const sSize = Math.max(1.5, Math.min(14, p.size * scale));
+      const sLength = Math.max(4, Math.min(32, p.length * scale));
 
-      ctx.save();
-      ctx.globalAlpha = Math.max(0, Math.min(1, p.alpha));
+      ctx.globalAlpha = alpha;
       ctx.fillStyle = p.color;
-      ctx.strokeStyle = p.color;
-      ctx.shadowColor = p.color;
-      ctx.shadowBlur = p.kind === 'shard' ? 14 : 10;
 
       if (p.kind === 'shard') {
-        ctx.translate(sx, sy);
-        ctx.rotate(p.rotation);
+        const dx = Math.cos(p.rotation) * sLength * 0.5;
+        const dy = Math.sin(p.rotation) * sLength * 0.5;
+        ctx.strokeStyle = p.color;
         ctx.lineWidth = sSize;
-        ctx.lineCap = 'round';
         ctx.beginPath();
-        ctx.moveTo(-sLength * 0.5, 0);
-        ctx.lineTo(sLength * 0.5, 0);
+        ctx.moveTo(sx - dx, sy - dy);
+        ctx.lineTo(sx + dx, sy + dy);
         ctx.stroke();
       } else if (p.kind === 'confetti') {
+        ctx.save();
         ctx.translate(sx, sy);
         ctx.rotate(p.rotation);
         ctx.fillRect(-sLength * 0.5, -sSize * 0.45, sLength, sSize * 0.9);
+        ctx.restore();
       } else {
         ctx.beginPath();
-        ctx.arc(sx, sy, sSize * (0.45 + 0.55 * p.alpha), 0, Math.PI * 2);
+        ctx.arc(sx, sy, sSize * (0.45 + 0.55 * alpha), 0, Math.PI * 2);
         ctx.fill();
       }
-      ctx.restore();
     }
 
     ctx.restore();
@@ -1373,19 +1381,25 @@ export class CanvasRenderer {
     ctx.save();
     ctx.translate(CENTER_X, CENTER_Y);
     ctx.scale(scale, scale);
-    ctx.globalAlpha = t;
+    ctx.shadowBlur = 0;
 
     ctx.font = `800 ${isBlade ? 74 : 86}px "Space Grotesk", "Inter", system-ui, sans-serif`;
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
-    ctx.shadowColor = glowColor;
-    ctx.shadowBlur = 28 + pulse * 30;
-    ctx.fillStyle = '#ffffff';
-    ctx.fillText(headline, 0, 0);
+    ctx.lineJoin = 'round';
 
-    // Subtle secondary glow bloom pass
-    ctx.globalAlpha = t * (0.28 + pulse * 0.25);
-    ctx.shadowBlur = 46 + pulse * 24;
+    // Fast zero-shadowBlur layered neon text glow (eliminates victory frame stutter)
+    ctx.strokeStyle = glowColor;
+    ctx.globalAlpha = t * (0.2 + pulse * 0.12);
+    ctx.lineWidth = 22 + pulse * 6;
+    ctx.strokeText(headline, 0, 0);
+
+    ctx.globalAlpha = t * (0.42 + pulse * 0.14);
+    ctx.lineWidth = 9 + pulse * 3;
+    ctx.strokeText(headline, 0, 0);
+
+    ctx.globalAlpha = t;
+    ctx.fillStyle = '#ffffff';
     ctx.fillText(headline, 0, 0);
 
     ctx.restore();
@@ -1415,6 +1429,7 @@ export class CanvasRenderer {
     ctx.save();
     ctx.translate(CENTER_X, CENTER_Y);
     ctx.scale(scale, scale);
+    ctx.shadowBlur = 0;
     ctx.globalAlpha = Math.min(1, t * 1.4);
 
     // Determine dynamic font size to fit nicely within the 1080px canvas
@@ -1440,15 +1455,18 @@ export class CanvasRenderer {
     const cardW = Math.min(960, Math.max(460, contentW + padX * 2));
     const cardH = 152;
 
-    // Glowing dark glass card with rhythmic neon pulse
+    // Fast zero-shadowBlur glowing dark glass card with layered neon halo
     ctx.save();
-    ctx.shadowColor = winner.color;
-    ctx.shadowBlur = 42 + pulse * 26;
-    ctx.fillStyle = 'rgba(10, 10, 18, 0.90)';
     ctx.strokeStyle = winner.color;
-    ctx.lineWidth = 5 + pulse * 1.2;
+    ctx.globalAlpha = Math.min(1, t * 1.4) * (0.22 + pulse * 0.12);
+    ctx.lineWidth = 18 + pulse * 4;
     ctx.beginPath();
     ctx.roundRect(-cardW / 2, -cardH / 2, cardW, cardH, 36);
+    ctx.stroke();
+
+    ctx.globalAlpha = Math.min(1, t * 1.4);
+    ctx.fillStyle = 'rgba(10, 10, 18, 0.92)';
+    ctx.lineWidth = 5 + pulse * 1.2;
     ctx.fill();
     ctx.stroke();
     ctx.restore();
@@ -1499,11 +1517,16 @@ export class CanvasRenderer {
       ctx.stroke();
     }
 
-    // Winner headline
+    // Winner headline (zero-shadowBlur layered neon edge)
     ctx.textAlign = 'left';
     ctx.textBaseline = 'middle';
-    ctx.shadowColor = winner.color;
-    ctx.shadowBlur = 22;
+    ctx.lineJoin = 'round';
+    ctx.strokeStyle = winner.color;
+    ctx.globalAlpha = Math.min(1, t * 1.4) * 0.35;
+    ctx.lineWidth = 8;
+    ctx.strokeText(displayTitle, startX + avatarSize + avatarGap, 2);
+
+    ctx.globalAlpha = Math.min(1, t * 1.4);
     ctx.fillStyle = '#ffffff';
     ctx.fillText(displayTitle, startX + avatarSize + avatarGap, 2);
 
@@ -1526,7 +1549,7 @@ export class CanvasRenderer {
 
     ctx.save();
     ctx.translate(CENTER_X, cardCenterY);
-    ctx.globalAlpha = eased;
+    ctx.shadowBlur = 0;
 
     // Outer neon border gradient
     const borderGrad = ctx.createLinearGradient(-cardW / 2, 0, cardW / 2, 0);
@@ -1534,18 +1557,20 @@ export class CanvasRenderer {
     borderGrad.addColorStop(0.5, '#a855f7');
     borderGrad.addColorStop(1, '#38bdf8');
 
-    // High-contrast dark glass CTA pill
-    ctx.save();
-    ctx.shadowColor = 'rgba(34, 211, 238, 0.55)';
-    ctx.shadowBlur = 24 + pulse * 14;
-    ctx.fillStyle = 'rgba(9, 11, 20, 0.90)';
+    // Fast zero-shadowBlur layered neon halo around CTA pill
+    ctx.globalAlpha = eased * (0.2 + pulse * 0.12);
     ctx.strokeStyle = borderGrad;
-    ctx.lineWidth = 3.5;
+    ctx.lineWidth = 14 + pulse * 4;
     ctx.beginPath();
     ctx.roundRect(-cardW / 2, -cardH / 2, cardW, cardH, 28);
+    ctx.stroke();
+
+    // High-contrast dark glass CTA pill
+    ctx.globalAlpha = eased;
+    ctx.fillStyle = 'rgba(9, 11, 20, 0.92)';
+    ctx.lineWidth = 3.5;
     ctx.fill();
     ctx.stroke();
-    ctx.restore();
 
     // Subtle inner top sheen
     ctx.strokeStyle = 'rgba(255, 255, 255, 0.14)';
@@ -1558,18 +1583,23 @@ export class CanvasRenderer {
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
     ctx.font = '600 26px "Inter", system-ui, sans-serif';
-    ctx.fillStyle = 'rgba(228, 228, 231, 0.80)';
+    ctx.fillStyle = 'rgba(228, 228, 231, 0.84)';
     ctx.fillText('Make your own simulation free', 0, -22);
 
-    // Line 2: Bright neon cyan/white URL
+    // Line 2: Bright neon cyan/white URL (zero-shadowBlur crisp glow stroke)
     const urlGrad = ctx.createLinearGradient(-220, 0, 220, 0);
     urlGrad.addColorStop(0, '#67e8f9');
     urlGrad.addColorStop(0.5, '#ffffff');
     urlGrad.addColorStop(1, '#38bdf8');
 
     ctx.font = '800 44px "Space Grotesk", "Inter", system-ui, sans-serif';
-    ctx.shadowColor = 'rgba(34, 211, 238, 0.75)';
-    ctx.shadowBlur = 18 + pulse * 10;
+    ctx.lineJoin = 'round';
+    ctx.globalAlpha = eased * (0.26 + pulse * 0.12);
+    ctx.strokeStyle = '#22d3ee';
+    ctx.lineWidth = 8;
+    ctx.strokeText('simureel.vercel.app', 0, 24);
+
+    ctx.globalAlpha = eased;
     ctx.fillStyle = urlGrad;
     ctx.fillText('simureel.vercel.app', 0, 24);
 
@@ -1577,13 +1607,30 @@ export class CanvasRenderer {
   }
 
   private drawWatermark(ctx: CanvasRenderingContext2D): void {
+    const label = 'simureel.vercel.app';
+    const y = CANVAS_HEIGHT - 94;
+
     ctx.save();
-    ctx.font = '600 26px "Inter", system-ui, sans-serif';
+    ctx.shadowBlur = 0;
+    ctx.font = '700 26px "Space Grotesk", "Inter", system-ui, sans-serif';
+    const textW = ctx.measureText(label).width;
+    const padX = 24;
+    const pillW = textW + padX * 2;
+    const pillH = 46;
+
+    // Sleek, subtle dark glass URL pill (always crisp & legible, zero shadowBlur)
+    ctx.fillStyle = 'rgba(8, 10, 18, 0.56)';
+    ctx.strokeStyle = 'rgba(34, 211, 238, 0.28)';
+    ctx.lineWidth = 1.8;
+    ctx.beginPath();
+    ctx.roundRect(CENTER_X - pillW / 2, y - pillH / 2, pillW, pillH, 999);
+    ctx.fill();
+    ctx.stroke();
+
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
-    ctx.fillStyle = 'rgba(255, 255, 255, 0.36)';
-    ctx.letterSpacing = '1px';
-    ctx.fillText('Made with SimuReel', CENTER_X, CANVAS_HEIGHT - 96);
+    ctx.fillStyle = 'rgba(224, 242, 254, 0.82)';
+    ctx.fillText(label, CENTER_X, y + 1);
     ctx.restore();
   }
 }
