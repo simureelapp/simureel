@@ -249,7 +249,7 @@ export function Sidebar({
                 <div className="flex items-center justify-between gap-1.5">
                   <div className="text-[11px] font-semibold tracking-tight text-zinc-100 leading-tight whitespace-nowrap truncate">
                     {isFeaturedRace
-                      ? '⚔️ Cyan vs. Red Race (80 Strings)'
+                      ? '⚔️ Cyan vs. Red Race (60 Strings)'
                       : isBladeSolo
                         ? '⚔️ Blade vs. Strings (48 Strings)'
                         : preset.name}

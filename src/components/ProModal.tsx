@@ -44,7 +44,7 @@ const REASON_HEADLINES: Record<ProFeatureReason, { title: string; subtitle: stri
   },
   'hd-export': {
     title: 'Unlock Crisp 1080p60 HD Export',
-    subtitle: 'Export at 18 Mbps 1080×1920 60fps so thin neon rings & laser strings stay razor-sharp on TikTok & Reels.',
+    subtitle: 'Export at 12 Mbps 1080×1920 60fps so thin neon rings & laser strings stay razor-sharp on TikTok & Reels.',
   },
   watermark: {
     title: 'Remove Watermark & Outro Branding',
@@ -77,8 +77,8 @@ const PRO_BENEFITS = [
   },
   {
     icon: Film,
-    title: 'Crisp 1080p60 HD Export (18 Mbps)',
-    desc: 'Zero social-media compression blur — full 1080×1920 60fps H.264 MP4 output',
+    title: 'Crisp 1080p60 HD Export (12 Mbps)',
+    desc: 'Zero social-media compression blur — silky 1080×1920 60fps H.264 MP4 output',
   },
   {
     icon: ShieldCheck,

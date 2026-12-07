@@ -86,6 +86,10 @@ export function App() {
   const isProRef = useRef<boolean>(isPro);
   const exportQualityRef = useRef<ExportQuality>(exportQuality);
   const recordStartMsRef = useRef<number>(0);
+  const recFrameCountRef = useRef<number>(0);
+  const recLastFrameMsRef = useRef<number>(0);
+  const recMaxFrameMsRef = useRef<number>(0);
+  const recDropFramesRef = useRef<number>(0);
   const toastTimeoutRef = useRef<number | null>(null);
 
   const engineRef = useRef<PhysicsEngine | null>(null);
@@ -180,6 +184,26 @@ export function App() {
     const recorder = recorderRef.current;
     if (!recorder || !isRecordingRef.current) return;
 
+    const wallSec = Math.max(0.1, (performance.now() - recordStartMsRef.current) / 1000);
+    const simSec = Math.max(0.1, engineRef.current?.elapsedTime ?? wallSec);
+    const ratio = wallSec / simSec;
+    const avgFps = recFrameCountRef.current / wallSec;
+    const maxFrameMs = recMaxFrameMsRef.current;
+    const dropFrames = recDropFramesRef.current;
+
+    const canvas = canvasRef.current;
+    if (canvas) {
+      canvas.dataset.avgFps = avgFps.toFixed(1);
+      canvas.dataset.wallSec = wallSec.toFixed(2);
+      canvas.dataset.simSec = simSec.toFixed(2);
+      canvas.dataset.wallSimRatio = ratio.toFixed(3);
+      canvas.dataset.maxFrameMs = maxFrameMs.toFixed(1);
+      canvas.dataset.dropFrames = String(dropFrames);
+    }
+    console.info(
+      `[SimuReel Perf] wall=${wallSec.toFixed(2)}s sim=${simSec.toFixed(2)}s ratio=${ratio.toFixed(3)} avgFps=${avgFps.toFixed(1)} maxFrame=${maxFrameMs.toFixed(1)}ms drops(>34ms)=${dropFrames}`
+    );
+
     isRecordingRef.current = false;
     setIsRecording(false);
     setRecordingSeconds(0);
@@ -187,7 +211,7 @@ export function App() {
     const result = await recorder.stop();
     if (result) {
       triggerDownload(result);
-      showToast(`Exported ${result.filename}`);
+      showToast(`Exported ${result.filename} (${avgFps.toFixed(0)} FPS • ${ratio.toFixed(2)}×)`);
     } else {
       showToast('Recording stopped (no video data captured)');
     }
@@ -250,8 +274,23 @@ export function App() {
     let wasEscaped = false;
 
     const tick = (now: number) => {
-      const dt = Math.min((now - lastTimestamp) / 1000, 0.05);
+      const rawFrameMs = now - lastTimestamp;
+      const dt = Math.min(rawFrameMs / 1000, 0.05);
       lastTimestamp = now;
+
+      if (isRecordingRef.current) {
+        recFrameCountRef.current += 1;
+        if (recLastFrameMsRef.current > 0) {
+          const frameMs = now - recLastFrameMsRef.current;
+          if (frameMs > recMaxFrameMsRef.current) {
+            recMaxFrameMsRef.current = frameMs;
+          }
+          if (frameMs > 34) {
+            recDropFramesRef.current += 1;
+          }
+        }
+        recLastFrameMsRef.current = now;
+      }
 
       if (isPlayingRef.current) {
         engine.update(dt);
@@ -393,8 +432,9 @@ export function App() {
         if (key === 'bladeCount') {
           if (resolvedValue === 2) {
             next.bladePalette = 'inferno-race';
-            next.bladeTiers = Math.max(6, prev.bladeTiers);
+            next.bladeTiers = 6;
             next.stringsPerTier = 10;
+            next.trailLength = 10;
             next.gravity = 1480;
             next.hookText = 'CYAN vs. RED — Who cuts string #{strings}? ⚔️';
           } else {
@@ -766,6 +806,10 @@ export function App() {
       }
 
       recordStartMsRef.current = performance.now();
+      recFrameCountRef.current = 0;
+      recLastFrameMsRef.current = 0;
+      recMaxFrameMsRef.current = 0;
+      recDropFramesRef.current = 0;
       isRecordingRef.current = true;
       setIsRecording(true);
       setRecordingSeconds(0);

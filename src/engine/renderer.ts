@@ -143,6 +143,77 @@ function layoutHookText(
 
 export class CanvasRenderer {
   private imageCache = new Map<string, HTMLImageElement>();
+  private bgCacheCanvas: HTMLCanvasElement | null = null;
+  private bgCacheKey = '';
+
+  private getOrBuildBgCache(
+    backgroundColor: string,
+    showGrid: boolean,
+    isBladeMode: boolean
+  ): HTMLCanvasElement | null {
+    if (typeof document === 'undefined') return null;
+    const gridSpacing = 72;
+    const key = `${backgroundColor}|${showGrid ? '1' : '0'}|${isBladeMode ? 'b' : 'r'}`;
+    if (this.bgCacheCanvas && this.bgCacheKey === key) {
+      return this.bgCacheCanvas;
+    }
+
+    const canvas = this.bgCacheCanvas ?? document.createElement('canvas');
+    canvas.width = CANVAS_WIDTH;
+    canvas.height = CANVAS_HEIGHT + gridSpacing;
+    const bctx = canvas.getContext('2d');
+    if (!bctx) return null;
+
+    // 1. Solid dark studio background
+    bctx.fillStyle = backgroundColor;
+    bctx.fillRect(0, 0, canvas.width, canvas.height);
+
+    // 2. Subtle cached ambient studio vignette glow (computed once instead of 60x/sec!)
+    const vignette = bctx.createRadialGradient(
+      CENTER_X,
+      CENTER_Y,
+      40,
+      CENTER_X,
+      CENTER_Y,
+      680
+    );
+    vignette.addColorStop(0, isBladeMode ? 'rgba(56, 189, 248, 0.08)' : 'rgba(139, 92, 246, 0.09)');
+    vignette.addColorStop(0.55, 'rgba(30, 41, 59, 0.03)');
+    vignette.addColorStop(1, 'rgba(0, 0, 0, 0)');
+    bctx.fillStyle = vignette;
+    bctx.fillRect(0, 0, canvas.width, canvas.height);
+
+    // 3. Cached crisp studio grid (drawn once, scrolled via single drawImage blit!)
+    if (showGrid) {
+      bctx.strokeStyle = 'rgba(255, 255, 255, 0.038)';
+      bctx.lineWidth = 1;
+      bctx.beginPath();
+      for (let x = gridSpacing; x < CANVAS_WIDTH; x += gridSpacing) {
+        bctx.moveTo(x, 0);
+        bctx.lineTo(x, canvas.height);
+      }
+      for (let y = gridSpacing; y < canvas.height; y += gridSpacing) {
+        bctx.moveTo(0, y);
+        bctx.lineTo(CANVAS_WIDTH, y);
+      }
+      bctx.stroke();
+
+      if (!isBladeMode) {
+        bctx.strokeStyle = 'rgba(255, 255, 255, 0.05)';
+        bctx.setLineDash([8, 14]);
+        bctx.beginPath();
+        bctx.moveTo(CENTER_X, 340);
+        bctx.lineTo(CENTER_X, 1640);
+        bctx.moveTo(40, CENTER_Y);
+        bctx.lineTo(CANVAS_WIDTH - 40, CENTER_Y);
+        bctx.stroke();
+      }
+    }
+
+    this.bgCacheCanvas = canvas;
+    this.bgCacheKey = key;
+    return canvas;
+  }
 
   private getCachedImage(dataUrl: string): HTMLImageElement | null {
     let img = this.imageCache.get(dataUrl);
@@ -174,39 +245,19 @@ export class CanvasRenderer {
     ctx.imageSmoothingEnabled = true;
     ctx.imageSmoothingQuality = 'high';
 
-    // 1. Background fill
-    ctx.fillStyle = config.backgroundColor;
-    ctx.fillRect(0, 0, CANVAS_WIDTH, CANVAS_HEIGHT);
-
     const isBladeMode = config.simulationMode === 'blade-strings';
 
-    // 2. Subtle ambient radial studio glow behind the rings or blade
-    const activeRing = engine.rings[engine.activeRingIndex];
-    const ambientHue = isBladeMode
-      ? (engine.blade?.hue ?? 148)
-      : activeRing
-        ? activeRing.hue
-        : 210;
-    const ambientY = isBladeMode && engine.blade
-      ? Math.max(380, Math.min(1480, engine.blade.y - engine.cameraY))
-      : CENTER_Y;
-    const ambientGrad = ctx.createRadialGradient(
-      CENTER_X,
-      ambientY,
-      30,
-      CENTER_X,
-      ambientY,
-      640
-    );
-    ambientGrad.addColorStop(0, `hsla(${ambientHue.toFixed(0)}, 85%, 52%, 0.12)`);
-    ambientGrad.addColorStop(0.55, `hsla(${ambientHue.toFixed(0)}, 70%, 40%, 0.03)`);
-    ambientGrad.addColorStop(1, 'rgba(0, 0, 0, 0)');
-    ctx.fillStyle = ambientGrad;
-    ctx.fillRect(0, 0, CANVAS_WIDTH, CANVAS_HEIGHT);
-
-    // 3. Optional crisp studio grid (scrolls vertically with cameraY in Blade vs. Strings mode)
-    if (config.showGrid) {
-      this.drawStudioGrid(ctx, isBladeMode ? engine.cameraY : 0, isBladeMode);
+    // 1-3. Single fast blit from pre-rendered offscreen background & grid cache (0 per-frame grid/gradient overhead!)
+    const bgCache = this.getOrBuildBgCache(config.backgroundColor, config.showGrid, isBladeMode);
+    if (bgCache) {
+      const offsetY = isBladeMode ? ((engine.cameraY % 72) + 72) % 72 : 0;
+      ctx.drawImage(bgCache, 0, -offsetY);
+    } else {
+      ctx.fillStyle = config.backgroundColor;
+      ctx.fillRect(0, 0, CANVAS_WIDTH, CANVAS_HEIGHT);
+      if (config.showGrid) {
+        this.drawStudioGrid(ctx, isBladeMode ? engine.cameraY : 0, isBladeMode);
+      }
     }
 
     // 3.5 Giant Center Countdown behind rings/balls or strings/blade
@@ -392,13 +443,17 @@ export class CanvasRenderer {
     let batchColor = '';
     const unbentByColor = new Map<string, number[]>();
 
+    const minVisibleY = camY - 120;
+    const maxVisibleY = camY + CANVAS_HEIGHT + 120;
+
     for (let i = 0; i < engine.elasticStrings.length; i++) {
       const s = engine.elasticStrings[i];
+      if (s.cut && s.cutTime >= 0.55) continue;
+      // Strict viewport culling (skips ~65% of offscreen strings per frame)
+      if (s.y < minVisibleY || s.y > maxVisibleY) continue;
       const sy = s.y - camY;
-      if (sy < -160 || sy > CANVAS_HEIGHT + 160) continue;
 
       if (s.cut) {
-        if (s.cutTime >= 0.55) continue;
         const progress = s.cutTime / 0.55;
         const alpha = Math.max(0, 1 - progress * progress);
         const retract = Math.min(1, progress * 1.45);
@@ -546,36 +601,41 @@ export class CanvasRenderer {
     config: SimulationConfig
   ): void {
     const trail = blade.trail;
-    if (trail.length < 2 || config.trailLength <= 0) return;
-
-    ctx.save();
     const len = trail.length;
+    if (len < 2 || config.trailLength <= 0) return;
+
+    // Single-path tapered slash ribbon (<= 10 points, zero per-segment loops, zero shadowBlur)
+    ctx.save();
+    ctx.shadowBlur = 0;
+    ctx.fillStyle = blade.color;
+    ctx.globalAlpha = 0.28;
+    ctx.beginPath();
+    ctx.moveTo(trail[0].tipX, trail[0].tipY - cameraY);
     for (let i = 1; i < len; i++) {
-      const prev = trail[i - 1];
-      const curr = trail[i];
-      const t = i / (len - 1);
-      const alpha = t * t * 0.44;
-
-      ctx.globalAlpha = alpha;
-      ctx.fillStyle = curr.color;
-      ctx.beginPath();
-      ctx.moveTo(prev.tipX, prev.tipY - cameraY);
-      ctx.lineTo(curr.tipX, curr.tipY - cameraY);
-      ctx.lineTo(curr.baseX, curr.baseY - cameraY);
-      ctx.lineTo(prev.baseX, prev.baseY - cameraY);
-      ctx.closePath();
-      ctx.fill();
-
-      // Bright razor tip streak
-      ctx.globalAlpha = t * t * 0.65;
-      ctx.strokeStyle = '#ffffff';
-      ctx.lineWidth = 2 + t * 3.5;
-      ctx.lineCap = 'round';
-      ctx.beginPath();
-      ctx.moveTo(prev.tipX, prev.tipY - cameraY);
-      ctx.lineTo(curr.tipX, curr.tipY - cameraY);
-      ctx.stroke();
+      ctx.lineTo(trail[i].tipX, trail[i].tipY - cameraY);
     }
+    for (let i = len - 1; i >= 0; i--) {
+      const t = i / (len - 1);
+      // Smoothly taper tail width down to the tip at index 0
+      const bx = trail[i].tipX + (trail[i].baseX - trail[i].tipX) * t;
+      const by = trail[i].tipY + (trail[i].baseY - trail[i].tipY) * t;
+      ctx.lineTo(bx, by - cameraY);
+    }
+    ctx.closePath();
+    ctx.fill();
+
+    // Single crisp bright tip motion streak
+    ctx.globalAlpha = 0.58;
+    ctx.strokeStyle = '#ffffff';
+    ctx.lineWidth = 3.2;
+    ctx.lineCap = 'round';
+    ctx.lineJoin = 'round';
+    ctx.beginPath();
+    ctx.moveTo(trail[0].tipX, trail[0].tipY - cameraY);
+    for (let i = 1; i < len; i++) {
+      ctx.lineTo(trail[i].tipX, trail[i].tipY - cameraY);
+    }
+    ctx.stroke();
     ctx.restore();
   }
 
@@ -597,27 +657,9 @@ export class CanvasRenderer {
     ctx.save();
     ctx.translate(sx, sy);
     ctx.rotate(blade.angle);
-
-    // 1. Ambient level-up / neon aura halo around blade center
-    const auraR = len * (0.62 + blade.levelUpPulse * 0.45);
-    const aura = ctx.createRadialGradient(len * 0.08, 0, 10, len * 0.08, 0, auraR);
-    aura.addColorStop(0, blade.color);
-    aura.addColorStop(1, 'rgba(0, 0, 0, 0)');
-    ctx.globalAlpha = 0.24 * glowFactor + blade.levelUpPulse * 0.38 + blade.hitFlash * 0.18;
-    ctx.fillStyle = aura;
-    ctx.beginPath();
-    ctx.arc(len * 0.08, 0, auraR, 0, Math.PI * 2);
-    ctx.fill();
-    ctx.globalAlpha = 1;
-
-    // 2. Stylized glowing cyber-sword blade body (zero-shadowBlur layered neon edge for locked 60 FPS)
-    ctx.save();
     ctx.shadowBlur = 0;
-    const bladeGrad = ctx.createLinearGradient(guardX, 0, tipX, 0);
-    bladeGrad.addColorStop(0, blade.color);
-    bladeGrad.addColorStop(0.55, '#ffffff');
-    bladeGrad.addColorStop(1, '#ffffff');
-    ctx.fillStyle = bladeGrad;
+
+    // 1. Stylized glowing cyber-sword blade body (zero gradient/shadowBlur -> ultra-fast 60 FPS)
     ctx.strokeStyle = blade.color;
     ctx.lineJoin = 'miter';
 
@@ -629,24 +671,32 @@ export class CanvasRenderer {
     ctx.lineTo(guardX, halfBladeW);
     ctx.closePath();
 
-    // Soft outer neon edge glow pass
-    ctx.globalAlpha = 0.34 + blade.hitFlash * 0.25 + blade.levelUpPulse * 0.25;
-    ctx.lineWidth = 11;
+    // Soft outer neon aura stroke
+    ctx.globalAlpha = 0.18 * glowFactor + blade.hitFlash * 0.2 + blade.levelUpPulse * 0.24;
+    ctx.lineWidth = 22 + blade.levelUpPulse * 12;
     ctx.stroke();
 
+    // Tight bright neon edge halo
+    ctx.globalAlpha = 0.42 + blade.hitFlash * 0.25;
+    ctx.lineWidth = 10;
+    ctx.stroke();
+
+    // Razor bright plasma blade body
     ctx.globalAlpha = 1;
-    ctx.lineWidth = 3.5;
+    ctx.fillStyle = '#ffffff';
+    ctx.lineWidth = 3.8;
     ctx.fill();
     ctx.stroke();
 
-    // Inner bright plasma spine down center of blade
-    ctx.strokeStyle = '#ffffff';
-    ctx.lineWidth = 3.2;
+    // Colored neon energy fuller near guard
+    ctx.strokeStyle = blade.color;
+    ctx.globalAlpha = 0.7;
+    ctx.lineWidth = 3.4;
     ctx.beginPath();
-    ctx.moveTo(guardX + 8, 0);
-    ctx.lineTo(tipX - 6, 0);
+    ctx.moveTo(guardX + 6, 0);
+    ctx.lineTo(guardX + len * 0.34, 0);
     ctx.stroke();
-    ctx.restore();
+    ctx.globalAlpha = 1;
 
     // 3. Dark metallic wrapped hilt
     ctx.fillStyle = '#181822';

@@ -149,8 +149,8 @@ export function TopBar({
               onClick={() => onSelectExportQuality('1080p')}
               title={
                 isPro
-                  ? 'Pro 1080×1920 60fps HD export (18 Mbps)'
-                  : 'Pro Feature: Crisp 1080×1920 60fps HD export (18 Mbps)'
+                  ? 'Pro 1080×1920 60fps HD export (12 Mbps)'
+                  : 'Pro Feature: Crisp 1080×1920 60fps HD export (12 Mbps)'
               }
               className={`inline-flex items-center gap-1 px-1.5 sm:px-2 py-1 rounded-md text-[10px] sm:text-[11px] font-semibold transition-all cursor-pointer whitespace-nowrap ${
                 exportQuality === '1080p'

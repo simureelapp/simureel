@@ -76,7 +76,7 @@ export class VideoRecorder {
 
     const isHd = quality === '1080p';
     const options: MediaRecorderOptions = {
-      videoBitsPerSecond: isHd ? 18_000_000 : 6_000_000,
+      videoBitsPerSecond: isHd ? 12_000_000 : 6_000_000,
       audioBitsPerSecond: isHd ? 256_000 : 192_000,
     };
     if (format.mimeType) {

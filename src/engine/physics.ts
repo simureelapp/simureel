@@ -27,6 +27,8 @@ const MIN_BOUNCE_SPEED = 320;
 const BOUNCE_SOUND_COOLDOWN = 0.036; // seconds
 const MAX_HYPER_PARTICLES = 250;
 const MAX_CLASSIC_PARTICLES = 600;
+const MAX_BLADE_PARTICLES = 36;
+const MAX_BLADE_TRAIL_POINTS = 10;
 const HYPER_INNER_RADIUS = 110;
 const HYPER_RING_GROWTH = 1.038; // ~3.8% radial step -> crisp separated CD grooves & big 15-50 ring highway bursts
 
@@ -747,7 +749,7 @@ export class PhysicsEngine {
     if (this.trailTimer >= 1 / 120) {
       this.trailTimer = 0;
       if (this.config.simulationMode === 'blade-strings' && this.blades.length > 0) {
-        const maxTrail = Math.max(0, Math.min(36, this.config.trailLength));
+        const maxTrail = Math.max(0, Math.min(MAX_BLADE_TRAIL_POINTS, this.config.trailLength));
         for (const b of this.blades) {
           if (maxTrail > 0) {
             const cos = Math.cos(b.angle);
@@ -976,8 +978,8 @@ export class PhysicsEngine {
     const cx = (hit.p1x + hit.p2x) * 0.5;
     const cy = (hit.p1y + hit.p2y) * 0.5;
 
-    // Bright white-gold metallic clash sparks + shockwave
-    for (let i = 0; i < 16; i++) {
+    // Bright white-gold metallic clash sparks + shockwave (lightweight <= 10 sparks)
+    for (let i = 0; i < 10; i++) {
       const a = this.rng() * Math.PI * 2;
       const spd = 240 + this.rng() * 580;
       const life = 0.24 + this.rng() * 0.3;
@@ -1297,8 +1299,8 @@ export class PhysicsEngine {
       this.counterPop = 0.85;
     }
 
-    // Crisp horizontal neon slice sparks at cut point (lightweight for zero victory stutter)
-    const sparkCount = isFinal ? 18 : 12;
+    // Crisp horizontal neon slice sparks at cut point (strictly lightweight <= 36 active cap)
+    const sparkCount = isFinal ? 12 : 6;
     for (let i = 0; i < sparkCount; i++) {
       const goRight = i % 2 === 0;
       const baseAngle = goRight ? 0 : Math.PI;
@@ -1363,8 +1365,8 @@ export class PhysicsEngine {
           lineWidth: 5.5,
         });
 
-        for (let i = 0; i < 20; i++) {
-          const a = (i / 20) * Math.PI * 2 + (this.rng() - 0.5) * 0.15;
+        for (let i = 0; i < 12; i++) {
+          const a = (i / 12) * Math.PI * 2 + (this.rng() - 0.5) * 0.15;
           const spd = 220 + this.rng() * 440;
           const life = 0.42 + this.rng() * 0.4;
           this.pushParticle({
@@ -1506,8 +1508,8 @@ export class PhysicsEngine {
   }
 
   private spawnBladeVictoryBurst(blade: NeonBlade): void {
-    // Lightweight <= 44-particle burst keeps the exact victory frame locked at 60 FPS
-    const burstCount = 44;
+    // Lightweight <= 30-particle burst keeps active blade particles <= 36 for locked 60 FPS
+    const burstCount = 30;
     for (let i = 0; i < burstCount; i++) {
       const angle = this.rng() * Math.PI * 2;
       const speed = 220 + this.rng() * 720;
@@ -2158,9 +2160,11 @@ export class PhysicsEngine {
 
   private pushParticle(particle: Particle): void {
     const cap =
-      this.config.simulationMode === 'hyper-rings'
-        ? MAX_HYPER_PARTICLES
-        : MAX_CLASSIC_PARTICLES;
+      this.config.simulationMode === 'blade-strings'
+        ? MAX_BLADE_PARTICLES
+        : this.config.simulationMode === 'hyper-rings'
+          ? MAX_HYPER_PARTICLES
+          : MAX_CLASSIC_PARTICLES;
     if (this.particles.length >= cap) {
       // Recycle oldest particle slot in-place for zero GC stutter at 60 FPS
       this.particles.shift();
