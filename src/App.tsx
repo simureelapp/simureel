@@ -68,7 +68,10 @@ export function App() {
 
   const [stats, setStats] = useState<SimulationStats>({
     escapedRings: 0,
-    totalRings: DEFAULT_CONFIG.ringCount,
+    totalRings:
+      DEFAULT_CONFIG.simulationMode === 'blade-strings'
+        ? DEFAULT_CONFIG.bladeTiers * DEFAULT_CONFIG.stringsPerTier
+        : DEFAULT_CONFIG.ringCount,
     bounceCount: 0,
     elapsedTime: 0,
     escapedAll: false,
@@ -218,6 +221,9 @@ export function App() {
       onBladeLevelUp: (event) => {
         audio.playBladeLevelUp(event);
       },
+      onBladeClash: (event) => {
+        audio.playBladeClash(event);
+      },
       onOutroFadeStart: (fadeDuration) => {
         audio.startMusicFadeOut(fadeDuration);
       },
@@ -346,6 +352,15 @@ export function App() {
       }
 
       if (
+        key === 'bladeCount' &&
+        !isProRef.current &&
+        (value as number) > 1
+      ) {
+        openProModal('blade-race');
+        return;
+      }
+
+      if (
         key === 'bladeTiers' &&
         !isProRef.current &&
         (value as number) > FREE_MAX_BLADE_TIERS
@@ -357,23 +372,61 @@ export function App() {
         resolvedValue = FREE_MAX_BLADE_TIERS as SimulationConfig[K];
       }
 
+      if (
+        key === 'stringsPerTier' &&
+        !isProRef.current &&
+        (value as number) > BLADE_STRINGS_PER_TIER
+      ) {
+        openProModal('blade-tiers-cap');
+        if (configRef.current.stringsPerTier >= BLADE_STRINGS_PER_TIER) {
+          return;
+        }
+        resolvedValue = BLADE_STRINGS_PER_TIER as SimulationConfig[K];
+      }
+
       void audioRef.current?.ensureReady();
 
       setConfig((prev) => {
         const next = { ...prev, [key]: resolvedValue };
 
+        // Smart defaults when toggling between 1 Blade (Solo) and 2 Blades (Cyan vs. Red Race)
+        if (key === 'bladeCount') {
+          if (resolvedValue === 2) {
+            next.bladePalette = 'inferno-race';
+            next.bladeTiers = Math.max(6, prev.bladeTiers);
+            next.stringsPerTier = 10;
+            next.gravity = 1480;
+            next.hookText = 'CYAN vs. RED — Who cuts string #{strings}? ⚔️';
+          } else {
+            next.bladePalette = 'neon-classic';
+            next.stringsPerTier = BLADE_STRINGS_PER_TIER;
+            next.gravity = 1320;
+            if (!isProRef.current) {
+              next.bladeTiers = Math.min(FREE_MAX_BLADE_TIERS, next.bladeTiers);
+            }
+            next.hookText = 'Can the blade cut all {strings} strings? ⚔️';
+          }
+        }
+
         // Smart defaults when switching between Classic, Hyper-Rings, and Blade vs. Strings
         if (key === 'simulationMode') {
           if (resolvedValue === 'blade-strings') {
-            next.bladeTiers = isProRef.current ? 6 : FREE_MAX_BLADE_TIERS;
-            next.stringsPerTier = BLADE_STRINGS_PER_TIER;
-            next.gravity = 1320;
+            next.bladeCount = isProRef.current ? prev.bladeCount : 1;
+            next.bladeTiers = isProRef.current
+              ? Math.max(FREE_MAX_BLADE_TIERS, prev.bladeTiers)
+              : FREE_MAX_BLADE_TIERS;
+            next.stringsPerTier =
+              next.bladeCount === 2 ? 10 : BLADE_STRINGS_PER_TIER;
+            next.gravity = next.bladeCount === 2 ? 1360 : 1320;
             next.bounciness = 1.0;
             next.outroDuration = 6.0;
             next.showCenterCounter = true;
             next.centerCounterMode = 'remaining-rings';
             next.audioMode = 'synth';
-            next.hookText = 'Can the blade cut all {strings} strings? ⚔️';
+            next.hookText =
+              next.bladeCount === 2
+                ? 'CYAN vs. RED — Who cuts string #{strings}? ⚔️'
+                : 'Can the blade cut all {strings} strings? ⚔️';
             audioRef.current?.stopMusic();
           } else if (resolvedValue === 'hyper-rings') {
             if (isProRef.current) {
@@ -409,6 +462,7 @@ export function App() {
           if (
             key === 'simulationMode' ||
             key === 'ringCount' ||
+            key === 'bladeCount' ||
             key === 'bladeTiers' ||
             key === 'stringsPerTier' ||
             key === 'seed' ||
@@ -544,7 +598,13 @@ export function App() {
       if (!preset) return;
 
       if (preset.proRequired && !isProRef.current) {
-        openProModal(preset.id === 'blade-strings' ? 'blade-tiers-cap' : 'hyper-rings-cap');
+        const reason: ProFeatureReason =
+          preset.id === 'blade-race-80'
+            ? 'blade-race'
+            : preset.id === 'blade-strings'
+              ? 'blade-tiers-cap'
+              : 'hyper-rings-cap';
+        openProModal(reason);
         return;
       }
 
@@ -662,11 +722,18 @@ export function App() {
       !isProUser && cfg.simulationMode === 'blade-strings'
         ? Math.min(cfg.bladeTiers, FREE_MAX_BLADE_TIERS)
         : cfg.bladeTiers;
+    const clampedStringsPerTier =
+      !isProUser && cfg.simulationMode === 'blade-strings'
+        ? Math.min(cfg.stringsPerTier, BLADE_STRINGS_PER_TIER)
+        : cfg.stringsPerTier;
+    const clampedBladeCount: 1 | 2 = !isProUser ? 1 : cfg.bladeCount;
     const exportCfg = !isProUser
       ? {
           ...cfg,
           ringCount: clampedRingCount,
+          bladeCount: clampedBladeCount,
           bladeTiers: clampedBladeTiers,
+          stringsPerTier: clampedStringsPerTier,
           showWatermark: true,
           showOutroCta: true,
         }

@@ -6,6 +6,7 @@ import type {
 } from '../types/simulation';
 import type {
   BladeBounceEvent,
+  BladeClashEvent,
   BladeLevelUpEvent,
   BladeSliceEvent,
   BounceEvent,
@@ -82,6 +83,7 @@ export class AudioEngine {
   private shatterArpStep = 0;
   private lastBladeSliceTime = 0;
   private bladeSliceStep = 0;
+  private lastBladeClashTime = 0;
 
   public setConfig(cfg: AudioEngineConfig): void {
     const prevMode = this.audioMode;
@@ -129,6 +131,7 @@ export class AudioEngine {
     this.shatterArpStep = 0;
     this.lastBladeSliceTime = 0;
     this.bladeSliceStep = 0;
+    this.lastBladeClashTime = 0;
   }
 
   public hasLoadedMusic(): boolean {
@@ -1055,6 +1058,77 @@ export class AudioEngine {
       osc.stop(start + dur + 0.03);
       bell.stop(start + dur + 0.03);
     });
+  }
+
+  public playBladeClash(event: BladeClashEvent): void {
+    if (!this.ctx || this.ctx.state !== 'running' || !this.dryGain || !this.reverbSend) {
+      return;
+    }
+
+    if (this.audioMode === 'music') {
+      if (this.keepMusicSfx) {
+        this.playSubtleImpactThud(event.pan, event.intensity, false);
+      }
+      return;
+    }
+
+    const now = this.ctx.currentTime;
+    // 180ms cooldown so rapid mid-air grazing never clips or spams
+    if (now - this.lastBladeClashTime < 0.18) {
+      return;
+    }
+    this.lastBladeClashTime = now;
+
+    const intensity = Math.max(0.4, Math.min(1, event.intensity));
+    const panner = this.ctx.createStereoPanner();
+    panner.pan.setValueAtTime(Math.max(-0.8, Math.min(0.8, event.pan)), now);
+    panner.connect(this.dryGain);
+    panner.connect(this.reverbSend);
+
+    // 1. Crisp high-pass metallic clash scrape transient (36ms)
+    if (this.noiseBuffer) {
+      const noise = this.ctx.createBufferSource();
+      noise.buffer = this.noiseBuffer;
+
+      const hp = this.ctx.createBiquadFilter();
+      hp.type = 'highpass';
+      hp.frequency.setValueAtTime(5600, now);
+      hp.Q.value = 1.4;
+
+      const nGain = this.ctx.createGain();
+      nGain.gain.setValueAtTime(0.0001, now);
+      nGain.gain.linearRampToValueAtTime(0.11 * intensity, now + 0.003);
+      nGain.gain.exponentialRampToValueAtTime(0.0001, now + 0.038);
+
+      noise.connect(hp);
+      hp.connect(nGain);
+      nGain.connect(panner);
+      noise.start(now);
+      noise.stop(now + 0.044);
+    }
+
+    // 2. Shimmering inharmonic steel-sword ring partials
+    const partials = [
+      { freq: 2180, amp: 0.085, dur: 0.24 },
+      { freq: 3410, amp: 0.06, dur: 0.19 },
+      { freq: 4920, amp: 0.04, dur: 0.14 },
+    ];
+    for (const p of partials) {
+      const osc = this.ctx.createOscillator();
+      osc.type = 'sine';
+      osc.frequency.setValueAtTime(p.freq, now);
+      osc.frequency.exponentialRampToValueAtTime(p.freq * 0.985, now + p.dur);
+
+      const gain = this.ctx.createGain();
+      gain.gain.setValueAtTime(0.0001, now);
+      gain.gain.linearRampToValueAtTime(p.amp * intensity, now + 0.003);
+      gain.gain.exponentialRampToValueAtTime(0.0001, now + p.dur);
+
+      osc.connect(gain);
+      gain.connect(panner);
+      osc.start(now);
+      osc.stop(now + p.dur + 0.02);
+    }
   }
 
   public dispose(): void {

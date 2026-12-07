@@ -36,7 +36,11 @@ const REASON_HEADLINES: Record<ProFeatureReason, { title: string; subtitle: stri
   },
   'blade-tiers-cap': {
     title: 'Unlock Full 10-Tier Blade vs. Strings',
-    subtitle: 'Free plans support up to 3 color tiers (24 strings). Go Pro to slice through up to 10 neon tiers (80 strings) in 1080p60 HD.',
+    subtitle: 'Free plans support up to 3 color tiers (24 strings). Go Pro to slice through up to 10 neon tiers (80+ strings) in 1080p60 HD.',
+  },
+  'blade-race': {
+    title: 'Unlock Dual-Blade Race Mode (Cyan vs. Red)',
+    subtitle: 'Pit 2 clashing neon blades head-to-head across 80+ elastic strings with live VS scoreboard & 1080p60 HD export.',
   },
   'hd-export': {
     title: 'Unlock Crisp 1080p60 HD Export',
@@ -63,8 +67,8 @@ const REASON_HEADLINES: Record<ProFeatureReason, { title: string; subtitle: stri
 const PRO_BENEFITS = [
   {
     icon: Disc3,
-    title: 'Up to 500 Rings & 10 Blade Tiers (80 Strings)',
-    desc: 'Go beyond free caps with massive 500-ring shredders & 10-tier Blade vs. Strings runs',
+    title: 'Dual-Blade Race (80+ Strings) & 500-Ring Shredder',
+    desc: 'Unlock Cyan vs. Red sword races, up to 10 blade tiers, and massive 500-ring presets',
   },
   {
     icon: Music,

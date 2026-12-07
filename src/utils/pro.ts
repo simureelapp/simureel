@@ -7,6 +7,7 @@ export type ProFeatureReason =
   | 'custom-image'
   | 'hyper-rings-cap'
   | 'blade-tiers-cap'
+  | 'blade-race'
   | 'hd-export'
   | 'general';
 

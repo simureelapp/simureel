@@ -224,14 +224,16 @@ export class CanvasRenderer {
     }
 
     if (isBladeMode) {
-      // Dedicated Blade vs. Strings vertical neon scene
+      // Dedicated Blade vs. Strings vertical neon scene (supports 1 Solo or 2 Racing Blades)
       this.drawBladeWallRails(ctx, engine);
       this.drawBladeShockwaves(ctx, engine);
       this.drawElasticStrings(ctx, engine, config);
       this.drawBladeParticles(ctx, engine);
-      if (engine.blade) {
-        this.drawBladeSlashTrail(ctx, engine.blade, engine.cameraY, config);
-        this.drawNeonBlade(ctx, engine.blade, engine.cameraY, config);
+      for (const b of engine.blades) {
+        this.drawBladeSlashTrail(ctx, b, engine.cameraY, config);
+      }
+      for (const b of engine.blades) {
+        this.drawNeonBlade(ctx, b, engine.cameraY, config);
       }
     } else {
       // 4. Shockwaves
@@ -256,14 +258,16 @@ export class CanvasRenderer {
 
     ctx.restore(); // end shake layer
 
-    // 8.5 Blade Level badge & floating LEVEL UP banner (Blade vs. Strings mode)
+    // 8.5 Blade Level badge / VS Scoreboard & floating LEVEL UP banner (Blade vs. Strings mode)
     if (isBladeMode) {
       this.drawBladeTopHud(ctx, engine, config);
       this.drawLevelUpBanner(ctx, engine);
     }
 
-    // 9. Progress pill / ring or string counter
-    this.drawProgressBadge(ctx, engine, config);
+    // 9. Progress pill / ring counter (omitted in Blade vs. Strings so lower strings stay 100% clean)
+    if (!isBladeMode) {
+      this.drawProgressBadge(ctx, engine, config);
+    }
 
     // 10. Top Hook Text Overlay with dynamic {rings}/{strings} template substitution
     if (config.showHookText && config.hookText.trim().length > 0) {
@@ -707,15 +711,82 @@ export class CanvasRenderer {
     engine: PhysicsEngine,
     config: SimulationConfig
   ): void {
-    const blade = engine.blade;
-    if (!blade) return;
+    const blades = engine.blades;
+    if (blades.length === 0) return;
 
     const remaining = Math.max(0, engine.elasticStrings.length - engine.cutStringsCount);
     const pillY = 336;
-    const pillH = 52;
+    const pillH = 54;
 
     ctx.save();
-    // Sleek compact Level Badge + Remaining Strings pill right beneath the Hook Text
+    ctx.shadowBlur = 0;
+
+    // Dual-Blade Race Mode: crisp minimal VS Scoreboard (CYAN [score] | [remaining] LEFT | RED [score])
+    if (blades.length >= 2) {
+      const cyan = blades[0];
+      const red = blades[1];
+      const cyanText = `CYAN  ${cyan.cuts}`;
+      const midText = `${remaining} LEFT`;
+      const redText = `RED  ${red.cuts}`;
+
+      ctx.font = '800 25px "Space Grotesk", "Inter", sans-serif';
+      const cyanW = Math.max(190, ctx.measureText(cyanText).width + 46);
+      const redW = Math.max(190, ctx.measureText(redText).width + 46);
+      ctx.font = '700 23px "JetBrains Mono", ui-monospace, monospace';
+      const midW = Math.max(176, ctx.measureText(midText).width + 42);
+      const gap = 14;
+      const totalW = cyanW + gap + midW + gap + redW;
+      const startX = CENTER_X - totalW / 2;
+
+      // CYAN pill
+      ctx.fillStyle = 'rgba(8, 16, 26, 0.88)';
+      ctx.strokeStyle = '#00f5ff';
+      ctx.lineWidth = 2.8;
+      ctx.beginPath();
+      ctx.roundRect(startX, pillY, cyanW, pillH, 999);
+      ctx.fill();
+      ctx.stroke();
+
+      ctx.font = '800 25px "Space Grotesk", "Inter", sans-serif';
+      ctx.fillStyle = '#67e8f9';
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.fillText(cyanText, startX + cyanW / 2, pillY + pillH / 2 + 1);
+
+      // Center Remaining pill
+      const midX = startX + cyanW + gap;
+      ctx.fillStyle = 'rgba(12, 12, 20, 0.88)';
+      ctx.strokeStyle = 'rgba(255, 255, 255, 0.2)';
+      ctx.lineWidth = 2;
+      ctx.beginPath();
+      ctx.roundRect(midX, pillY, midW, pillH, 999);
+      ctx.fill();
+      ctx.stroke();
+
+      ctx.font = '700 23px "JetBrains Mono", ui-monospace, monospace';
+      ctx.fillStyle = '#f4f4f5';
+      ctx.fillText(midText, midX + midW / 2, pillY + pillH / 2 + 1);
+
+      // RED pill
+      const redX = midX + midW + gap;
+      ctx.fillStyle = 'rgba(26, 8, 16, 0.88)';
+      ctx.strokeStyle = '#ff2a55';
+      ctx.lineWidth = 2.8;
+      ctx.beginPath();
+      ctx.roundRect(redX, pillY, redW, pillH, 999);
+      ctx.fill();
+      ctx.stroke();
+
+      ctx.font = '800 25px "Space Grotesk", "Inter", sans-serif';
+      ctx.fillStyle = '#fda4af';
+      ctx.fillText(redText, redX + redW / 2, pillY + pillH / 2 + 1);
+
+      ctx.restore();
+      return;
+    }
+
+    // Solo Blade Mode: compact Level Badge + Remaining Strings pill right beneath the Hook Text
+    const blade = blades[0];
     const lvText = `LV. ${blade.level}`;
     const remText = config.showCenterCounter ? `REMAINING  ${remaining}` : null;
 
@@ -769,19 +840,27 @@ export class CanvasRenderer {
     const alpha = fadeIn * fadeOut;
     const rise = elapsed * 42;
     const popScale = 0.82 + 0.18 * (1 - Math.pow(1 - fadeIn, 3));
+    const text = banner.label ?? `LEVEL UP!  LV.${banner.level}`;
 
     ctx.save();
     ctx.translate(CENTER_X, 515 - rise);
     ctx.scale(popScale, popScale);
-    ctx.globalAlpha = alpha;
+    ctx.shadowBlur = 0;
 
-    ctx.font = '800 56px "Space Grotesk", "Inter", sans-serif';
+    ctx.font = '800 54px "Space Grotesk", "Inter", sans-serif';
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
-    ctx.shadowColor = banner.color;
-    ctx.shadowBlur = 28;
+    ctx.lineJoin = 'round';
+
+    // Zero-shadowBlur layered neon glow
+    ctx.globalAlpha = alpha * 0.32;
+    ctx.strokeStyle = banner.color;
+    ctx.lineWidth = 14;
+    ctx.strokeText(text, 0, 0);
+
+    ctx.globalAlpha = alpha;
     ctx.fillStyle = '#ffffff';
-    ctx.fillText(`LEVEL UP!  LV.${banner.level}`, 0, 0);
+    ctx.fillText(text, 0, 0);
 
     ctx.restore();
   }
@@ -1346,17 +1425,16 @@ export class CanvasRenderer {
     const lineHeight = fontSize * 1.22;
     const startY = 235 - ((lines.length - 1) * lineHeight) / 2;
 
-    ctx.shadowColor = 'rgba(0, 0, 0, 0.85)';
-    ctx.shadowBlur = 24;
-    ctx.shadowOffsetY = 6;
-    ctx.fillStyle = '#ffffff';
+    // Zero-shadowBlur crisp stroke + drop offset for locked 1:1 60 FPS encoding
+    ctx.shadowBlur = 0;
+    ctx.lineJoin = 'round';
 
     lines.forEach((line, idx) => {
       const y = startY + idx * lineHeight;
-      ctx.lineWidth = Math.max(5, fontSize * 0.11);
-      ctx.strokeStyle = 'rgba(6, 6, 12, 0.72)';
-      ctx.lineJoin = 'round';
-      ctx.strokeText(line, CENTER_X, y);
+      ctx.lineWidth = Math.max(6, fontSize * 0.13);
+      ctx.strokeStyle = 'rgba(4, 4, 10, 0.85)';
+      ctx.strokeText(line, CENTER_X, y + 3);
+      ctx.fillStyle = '#ffffff';
       ctx.fillText(line, CENTER_X, y);
     });
 
@@ -1369,38 +1447,77 @@ export class CanvasRenderer {
     config: SimulationConfig
   ): void {
     const isBlade = config.simulationMode === 'blade-strings';
+    const isDualBlade = isBlade && engine.blades.length >= 2 && engine.bladeWinner !== null;
     const t = Math.min(1, engine.escapeHoldTimer / 0.35);
     const popIn = 0.86 + 0.14 * (1 - Math.pow(1 - t, 3));
     const pulse = 0.5 + 0.5 * Math.sin(engine.escapeHoldTimer * Math.PI * 2.2);
     const scale = popIn * (1 + pulse * 0.032);
-    const glowColor = isBlade
-      ? (engine.blade?.color || '#22ff88')
-      : (engine.winner?.color || '#38bdf8');
-    const headline = isBlade ? 'ALL STRINGS CUT!' : 'ESCAPED!';
+    const glowColor = isDualBlade
+      ? engine.bladeWinner!.color
+      : isBlade
+        ? (engine.blade?.color || '#22ff88')
+        : (engine.winner?.color || '#38bdf8');
+    const headline = isDualBlade
+      ? `${engine.bladeWinner!.name} WINS! 🏆`
+      : isBlade
+        ? 'ALL STRINGS CUT!'
+        : 'ESCAPED!';
 
     ctx.save();
-    ctx.translate(CENTER_X, CENTER_Y);
+    ctx.translate(CENTER_X, isDualBlade ? CENTER_Y - 26 : CENTER_Y);
     ctx.scale(scale, scale);
     ctx.shadowBlur = 0;
 
-    ctx.font = `800 ${isBlade ? 74 : 86}px "Space Grotesk", "Inter", system-ui, sans-serif`;
+    ctx.font = `800 ${isBlade ? 76 : 86}px "Space Grotesk", "Inter", "Apple Color Emoji", "Segoe UI Emoji", system-ui, sans-serif`;
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
     ctx.lineJoin = 'round';
 
     // Fast zero-shadowBlur layered neon text glow (eliminates victory frame stutter)
     ctx.strokeStyle = glowColor;
-    ctx.globalAlpha = t * (0.2 + pulse * 0.12);
+    ctx.globalAlpha = t * (0.22 + pulse * 0.12);
     ctx.lineWidth = 22 + pulse * 6;
     ctx.strokeText(headline, 0, 0);
 
-    ctx.globalAlpha = t * (0.42 + pulse * 0.14);
+    ctx.globalAlpha = t * (0.45 + pulse * 0.14);
     ctx.lineWidth = 9 + pulse * 3;
     ctx.strokeText(headline, 0, 0);
 
     ctx.globalAlpha = t;
     ctx.fillStyle = '#ffffff';
     ctx.fillText(headline, 0, 0);
+
+    // Final slice score pill directly beneath "CYAN WINS!" / "RED WINS!"
+    if (isDualBlade) {
+      const cyanScore = engine.blades[0].cuts;
+      const redScore = engine.blades[1].cuts;
+      const scoreY = 82;
+      const pillW = 370;
+      const pillH = 58;
+
+      ctx.globalAlpha = t;
+      ctx.fillStyle = 'rgba(10, 12, 22, 0.88)';
+      ctx.strokeStyle = glowColor;
+      ctx.lineWidth = 2.8;
+      ctx.beginPath();
+      ctx.roundRect(-pillW / 2, scoreY - pillH / 2, pillW, pillH, 999);
+      ctx.fill();
+      ctx.stroke();
+
+      ctx.font = '800 30px "JetBrains Mono", "Space Grotesk", monospace';
+      ctx.textBaseline = 'middle';
+      ctx.textAlign = 'right';
+      ctx.fillStyle = '#67e8f9';
+      ctx.fillText(`CYAN ${cyanScore}`, -20, scoreY + 1);
+
+      ctx.textAlign = 'center';
+      ctx.fillStyle = 'rgba(228, 228, 231, 0.65)';
+      ctx.fillText('–', 0, scoreY + 1);
+
+      ctx.textAlign = 'left';
+      ctx.fillStyle = '#fda4af';
+      ctx.fillText(`${redScore} RED`, 20, scoreY + 1);
+    }
 
     ctx.restore();
   }

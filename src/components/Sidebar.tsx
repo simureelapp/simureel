@@ -20,6 +20,7 @@ import {
   PRESETS,
   type AudioMode,
   type BallSkinConfig,
+  type BladePalette,
   type CenterCounterMode,
   type ColorTheme,
   type FilterTriggerMode,
@@ -225,7 +226,9 @@ export function Sidebar({
         <div className={`grid grid-cols-2 gap-1.5 ${disabled ? 'opacity-50 pointer-events-none' : ''}`}>
           {PRESETS.map((preset) => {
             const isActive = activePreset === preset.id;
-            const isFeaturedBlade = preset.id === 'blade-strings';
+            const isFeaturedRace = preset.id === 'blade-race-80';
+            const isBladeSolo = preset.id === 'blade-strings';
+            const isFullWidth = isFeaturedRace || isBladeSolo;
             return (
               <button
                 key={preset.id}
@@ -233,7 +236,7 @@ export function Sidebar({
                 onClick={() => onApplyPreset(preset.id)}
                 title={preset.tagline}
                 className={`relative overflow-hidden rounded-lg px-2.5 py-2 text-left border transition-all cursor-pointer ${
-                  isFeaturedBlade ? 'col-span-2' : ''
+                  isFullWidth ? 'col-span-2' : ''
                 } ${
                   isActive
                     ? 'bg-zinc-800/90 border-violet-500/70 shadow-[0_0_16px_rgba(139,92,246,0.22)]'
@@ -245,12 +248,14 @@ export function Sidebar({
                 />
                 <div className="flex items-center justify-between gap-1.5">
                   <div className="text-[11px] font-semibold tracking-tight text-zinc-100 leading-tight whitespace-nowrap truncate">
-                    {isFeaturedBlade ? '⚔️ ' : ''}
-                    {preset.name}
-                    {isFeaturedBlade ? ' (48 Strings)' : ''}
+                    {isFeaturedRace
+                      ? '⚔️ Cyan vs. Red Race (80 Strings)'
+                      : isBladeSolo
+                        ? '⚔️ Blade vs. Strings (48 Strings)'
+                        : preset.name}
                   </div>
                   <div className="flex items-center gap-1 shrink-0">
-                    {isFeaturedBlade ? (
+                    {isFeaturedRace ? (
                       <span className="text-[8.5px] font-bold uppercase px-1 py-px rounded bg-emerald-500/20 text-emerald-300 border border-emerald-400/35">
                         NEW
                       </span>
@@ -289,7 +294,9 @@ export function Sidebar({
                   <span className="text-zinc-300 font-medium">Simulation Mode</span>
                   <span className="font-mono text-[10.5px] text-cyan-300/90">
                     {config.simulationMode === 'blade-strings'
-                      ? 'ASMR Sword'
+                      ? config.bladeCount === 2
+                        ? 'Dual Race'
+                        : 'ASMR Sword'
                       : config.simulationMode === 'hyper-rings'
                         ? 'Shredder'
                         : 'Classic'}
@@ -324,6 +331,79 @@ export function Sidebar({
 
               {config.simulationMode === 'blade-strings' ? (
                 <>
+                  {/* Blade Count Selector: 1 Blade (Free) vs 2 Blades — Race Mode (PRO) */}
+                  <div className="space-y-1.5">
+                    <div className="flex items-center justify-between text-xs">
+                      <span className="text-zinc-300 font-medium">Blade Count</span>
+                      <span className="font-mono text-[10.5px] text-zinc-400">
+                        {config.bladeCount === 2 ? 'Cyan vs. Red' : '1 Blade (Solo)'}
+                      </span>
+                    </div>
+                    <div className="grid grid-cols-2 gap-1 p-1 rounded-lg bg-zinc-900 border border-zinc-800">
+                      <button
+                        type="button"
+                        onClick={() => onUpdateConfig('bladeCount', 1)}
+                        className={`py-1.5 px-2 rounded-md text-[11px] font-semibold transition-all cursor-pointer whitespace-nowrap ${
+                          config.bladeCount === 1
+                            ? 'bg-gradient-to-r from-violet-600 to-cyan-600 text-white shadow-sm'
+                            : 'text-zinc-400 hover:text-zinc-200 hover:bg-zinc-800/80'
+                        }`}
+                      >
+                        1 Blade
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => onUpdateConfig('bladeCount', 2)}
+                        className={`inline-flex items-center justify-center gap-1 py-1.5 px-1.5 rounded-md text-[10.5px] font-semibold transition-all cursor-pointer whitespace-nowrap ${
+                          config.bladeCount === 2
+                            ? 'bg-gradient-to-r from-cyan-600 via-violet-600 to-rose-600 text-white shadow-sm'
+                            : 'text-zinc-300 hover:text-white hover:bg-zinc-800/80'
+                        }`}
+                      >
+                        <span>2 Blades — Race ⚔️</span>
+                        {!isPro ? (
+                          <span className="text-[8px] font-bold uppercase px-1 py-px rounded bg-amber-500/20 text-amber-200 border border-amber-400/40">
+                            PRO
+                          </span>
+                        ) : null}
+                      </button>
+                    </div>
+                  </div>
+
+                  {/* Tier Color Order (Neon Classic vs Inferno Race) */}
+                  <div className="space-y-1.5">
+                    <div className="flex items-center justify-between text-xs">
+                      <span className="text-zinc-300 font-medium">Tier Palette</span>
+                      <span className="font-mono text-[10.5px] text-zinc-400">
+                        {config.bladePalette === 'inferno-race' ? 'Red → Gold → Cyan' : 'Green → Cyan → Pink'}
+                      </span>
+                    </div>
+                    <div className="grid grid-cols-2 gap-1 p-1 rounded-lg bg-zinc-900 border border-zinc-800">
+                      {(
+                        [
+                          { id: 'neon-classic', label: 'Neon Classic' },
+                          { id: 'inferno-race', label: 'Inferno First' },
+                        ] as { id: BladePalette; label: string }[]
+                      ).map((pal) => {
+                        const active = config.bladePalette === pal.id;
+                        return (
+                          <button
+                            key={pal.id}
+                            type="button"
+                            onClick={() => onUpdateConfig('bladePalette', pal.id)}
+                            className={`py-1.5 px-2 rounded-md text-[10.5px] font-semibold transition-all cursor-pointer whitespace-nowrap ${
+                              active
+                                ? 'bg-zinc-700 text-white shadow-sm'
+                                : 'text-zinc-400 hover:text-zinc-200 hover:bg-zinc-800/80'
+                            }`}
+                          >
+                            {pal.label}
+                          </button>
+                        );
+                      })}
+                    </div>
+                  </div>
+
                   <SliderControl
                     label="Color Tiers"
                     value={config.bladeTiers}
@@ -334,6 +414,18 @@ export function Sidebar({
                     proBadge={!isPro ? '4–10 PRO' : undefined}
                     onProBadgeClick={() => onRequirePro('blade-tiers-cap')}
                     onChange={(v) => onUpdateConfig('bladeTiers', v)}
+                  />
+
+                  <SliderControl
+                    label="Strings / Tier"
+                    value={config.stringsPerTier}
+                    min={4}
+                    max={12}
+                    step={1}
+                    displayValue={`${config.stringsPerTier} / tier`}
+                    proBadge={!isPro ? '9–12 PRO' : undefined}
+                    onProBadgeClick={() => onRequirePro('blade-tiers-cap')}
+                    onChange={(v) => onUpdateConfig('stringsPerTier', v)}
                   />
 
                   <SliderControl

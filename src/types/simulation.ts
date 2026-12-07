@@ -21,9 +21,12 @@ export type PresetId =
   | 'hypnotic-slow'
   | 'hyper-rings-300'
   | 'hyper-rings-500'
-  | 'blade-strings';
+  | 'blade-strings'
+  | 'blade-race-80';
 
 export type SimulationMode = 'classic' | 'hyper-rings' | 'blade-strings';
+
+export type BladePalette = 'neon-classic' | 'inferno-race';
 
 export type BallSkinType = 'solid' | 'emoji' | 'image';
 
@@ -49,8 +52,10 @@ export interface SimulationConfig {
   // Simulation Physics
   simulationMode: SimulationMode;
   ringCount: number;
-  bladeTiers: number; // 1 - 10 color tiers in Blade vs. Strings mode (8 strings per tier)
-  stringsPerTier: number; // default 8 strings per tier
+  bladeCount: 1 | 2; // 1 = Solo (Free), 2 = Dual-Blade Cyan vs. Red Race (Pro)
+  bladeTiers: number; // 1 - 10 color tiers in Blade vs. Strings mode
+  stringsPerTier: number; // 4 - 12 strings per tier (default 8 solo, 10 race)
+  bladePalette: BladePalette;
   rotationSpeed: number;
   gapSize: number; // degrees
   gravity: number; // px/s^2
@@ -105,10 +110,10 @@ export interface PresetDefinition {
 }
 
 export const HOOK_TEXT_PRESETS: string[] = [
-  'Can it shred {rings} rings? 🔊',
+  'CYAN vs. RED — Who cuts string #{strings}? ⚔️',
   'Can the blade cut all {strings} strings? ⚔️',
+  'Can it shred {rings} rings? 🔊',
   'Will it destroy {rings} rings?',
-  'Who escapes first?',
   'Wait for the end...',
 ];
 
@@ -173,14 +178,16 @@ export const DEFAULT_BALL_SKINS: BallSkinConfig[] = [
 ];
 
 export const DEFAULT_CONFIG: SimulationConfig = {
-  simulationMode: 'hyper-rings',
+  simulationMode: 'blade-strings',
   ringCount: 150,
-  bladeTiers: 6,
+  bladeCount: 1,
+  bladeTiers: FREE_MAX_BLADE_TIERS,
   stringsPerTier: BLADE_STRINGS_PER_TIER,
+  bladePalette: 'neon-classic',
   rotationSpeed: 1.0,
   gapSize: 44,
-  gravity: 1220,
-  bounciness: 1.01,
+  gravity: 1320,
+  bounciness: 1.0,
   ballSize: 20,
   ballCount: 1,
   ballCollisions: true,
@@ -188,12 +195,12 @@ export const DEFAULT_CONFIG: SimulationConfig = {
   growOnBounce: false,
   growthPerBounce: 0.7,
   speedUpOnBounce: true,
-  outroDuration: 2.0,
+  outroDuration: 6.0,
   seed: 4207,
 
   colorTheme: 'rainbow',
-  ballGlow: 78,
-  trailLength: 30,
+  ballGlow: 86,
+  trailLength: 24,
   backgroundColor: '#05050a',
   showGrid: true,
 
@@ -209,7 +216,7 @@ export const DEFAULT_CONFIG: SimulationConfig = {
   keepMusicSfx: false,
 
   showHookText: true,
-  hookText: 'Can it shred {rings} rings? 🔊',
+  hookText: 'Can the blade cut all {strings} strings? ⚔️',
   hookFontSize: 64,
   showWatermark: true,
   showOutroCta: true,
@@ -333,8 +340,10 @@ export const PRESETS: PresetDefinition[] = [
     proRequired: true,
     config: {
       simulationMode: 'blade-strings',
+      bladeCount: 1,
       bladeTiers: 6,
       stringsPerTier: BLADE_STRINGS_PER_TIER,
+      bladePalette: 'neon-classic',
       gravity: 1320,
       bounciness: 1.0,
       outroDuration: 6.0,
@@ -347,8 +356,38 @@ export const PRESETS: PresetDefinition[] = [
       scale: 'c-major-pentatonic',
       showCenterCounter: true,
       centerCounterMode: 'remaining-rings',
+      showWatermark: true,
       showOutroCta: true,
       hookText: 'Can the blade cut all {strings} strings? ⚔️',
+    },
+  },
+  {
+    id: 'blade-race-80',
+    name: 'Cyan vs. Red Race',
+    tagline: '2 clashing neon blades racing through 8 Inferno tiers (80 strings) with ASMR SFX',
+    accent: 'from-cyan-400 via-amber-400 to-rose-500',
+    proRequired: true,
+    config: {
+      simulationMode: 'blade-strings',
+      bladeCount: 2,
+      bladeTiers: 8,
+      stringsPerTier: 10,
+      bladePalette: 'inferno-race',
+      gravity: 1480,
+      bounciness: 1.0,
+      outroDuration: 6.0,
+      colorTheme: 'rainbow',
+      ballGlow: 86,
+      trailLength: 22,
+      backgroundColor: '#05050a',
+      showGrid: true,
+      audioMode: 'synth',
+      scale: 'c-major-pentatonic',
+      showCenterCounter: true,
+      centerCounterMode: 'remaining-rings',
+      showWatermark: true,
+      showOutroCta: true,
+      hookText: 'CYAN vs. RED — Who cuts string #{strings}? ⚔️',
     },
   },
 ];
@@ -392,13 +431,29 @@ const RAINBOW_TIER_PALETTE: BladeTierColor[] = [
   { stroke: '#f8fafc', glow: 'rgba(248, 250, 252, 0.88)', hue: 210, name: 'Pure White' },
 ];
 
+const INFERNO_RACE_TIER_PALETTE: BladeTierColor[] = [
+  { stroke: '#ff2a55', glow: 'rgba(255, 42, 85, 0.88)', hue: 348, name: 'Crimson Red' },
+  { stroke: '#ff7b00', glow: 'rgba(255, 123, 0, 0.88)', hue: 29, name: 'Solar Orange' },
+  { stroke: '#ffe600', glow: 'rgba(255, 230, 0, 0.88)', hue: 54, name: 'Laser Gold' },
+  { stroke: '#ff2e97', glow: 'rgba(255, 46, 151, 0.88)', hue: 330, name: 'Hot Pink' },
+  { stroke: '#b24bff', glow: 'rgba(178, 75, 255, 0.88)', hue: 276, name: 'Electric Purple' },
+  { stroke: '#00f5ff', glow: 'rgba(0, 245, 255, 0.88)', hue: 182, name: 'Electric Cyan' },
+  { stroke: '#22ff88', glow: 'rgba(34, 255, 136, 0.88)', hue: 148, name: 'Neon Green' },
+  { stroke: '#f8fafc', glow: 'rgba(248, 250, 252, 0.90)', hue: 210, name: 'Pure White' },
+  { stroke: '#38bdf8', glow: 'rgba(56, 189, 248, 0.88)', hue: 199, name: 'Sky Neon' },
+  { stroke: '#8b5cf6', glow: 'rgba(139, 92, 246, 0.88)', hue: 258, name: 'Neon Violet' },
+];
+
 export function getBladeTierColor(
   theme: ColorTheme,
   tierIndex: number,
-  totalTiers: number
+  totalTiers: number,
+  bladePalette: BladePalette = 'neon-classic'
 ): BladeTierColor {
   if (theme === 'rainbow') {
-    return RAINBOW_TIER_PALETTE[tierIndex % RAINBOW_TIER_PALETTE.length];
+    const palette =
+      bladePalette === 'inferno-race' ? INFERNO_RACE_TIER_PALETTE : RAINBOW_TIER_PALETTE;
+    return palette[tierIndex % palette.length];
   }
   const rc = getRingColor(theme, tierIndex, Math.max(2, totalTiers), false);
   return {
