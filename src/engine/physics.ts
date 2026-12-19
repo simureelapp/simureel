@@ -28,7 +28,7 @@ const BOUNCE_SOUND_COOLDOWN = 0.036; // seconds
 const MAX_HYPER_PARTICLES = 250;
 const MAX_CLASSIC_PARTICLES = 600;
 const MAX_BLADE_PARTICLES = 36;
-const MAX_BLADE_TRAIL_POINTS = 10;
+const MAX_BLADE_TRAIL_POINTS = 9;
 const HYPER_INNER_RADIUS = 110;
 const HYPER_RING_GROWTH = 1.038; // ~3.8% radial step -> crisp separated CD grooves & big 15-50 ring highway bursts
 
@@ -828,7 +828,84 @@ export class PhysicsEngine {
   }
 
   private createInitialBlades(cfg: SimulationConfig): NeonBlade[] {
-    const count = cfg.bladeCount === 2 ? 2 : 1;
+    const count = cfg.bladeCount === 3 ? 3 : cfg.bladeCount === 2 ? 2 : 1;
+
+    if (count === 3) {
+      // 3-Blade Battle Royale: GOLD (#ffd500) left vs. PURPLE (#c04dff) center vs. GREEN (#00ff88) right
+      const goldBlade: NeonBlade = {
+        id: 0,
+        name: 'GOLD',
+        fixedColor: true,
+        x: 280 + (this.rng() - 0.5) * 26,
+        y: 438 + (this.rng() - 0.5) * 14,
+        vx: 110 + this.rng() * 85,
+        vy: 86 + this.rng() * 24,
+        angle: Math.PI * 0.5 - (0.42 + this.rng() * 0.42),
+        angularVelocity: 4.3 + this.rng() * 1.9,
+        baseLength: BLADE_BASE_LENGTH,
+        length: BLADE_BASE_LENGTH,
+        level: 1,
+        cuts: 0,
+        color: '#ffd500',
+        glowColor: 'rgba(255, 213, 0, 0.9)',
+        hue: 50,
+        hitFlash: 0,
+        levelUpPulse: 0,
+        bounceCooldown: 0,
+        sliceCombo: 0,
+        timeSinceLastSlice: 0,
+        trail: [],
+      };
+      const purpleBlade: NeonBlade = {
+        id: 1,
+        name: 'PURPLE',
+        fixedColor: true,
+        x: 540 + (this.rng() - 0.5) * 28,
+        y: 420 + (this.rng() - 0.5) * 14,
+        vx: (this.rng() < 0.5 ? -1 : 1) * (55 + this.rng() * 75),
+        vy: 96 + this.rng() * 24,
+        angle: Math.PI * 0.5 + (this.rng() - 0.5) * 0.9,
+        angularVelocity: (this.rng() < 0.5 ? -1 : 1) * (4.4 + this.rng() * 2.1),
+        baseLength: BLADE_BASE_LENGTH,
+        length: BLADE_BASE_LENGTH,
+        level: 1,
+        cuts: 0,
+        color: '#c04dff',
+        glowColor: 'rgba(192, 77, 255, 0.9)',
+        hue: 278,
+        hitFlash: 0,
+        levelUpPulse: 0,
+        bounceCooldown: 0,
+        sliceCombo: 0,
+        timeSinceLastSlice: 0,
+        trail: [],
+      };
+      const greenBlade: NeonBlade = {
+        id: 2,
+        name: 'GREEN',
+        fixedColor: true,
+        x: 800 + (this.rng() - 0.5) * 26,
+        y: 446 + (this.rng() - 0.5) * 14,
+        vx: -(110 + this.rng() * 85),
+        vy: 82 + this.rng() * 24,
+        angle: Math.PI * 0.5 + (0.44 + this.rng() * 0.42),
+        angularVelocity: -(4.2 + this.rng() * 2.0),
+        baseLength: BLADE_BASE_LENGTH,
+        length: BLADE_BASE_LENGTH,
+        level: 1,
+        cuts: 0,
+        color: '#00ff88',
+        glowColor: 'rgba(0, 255, 136, 0.9)',
+        hue: 152,
+        hitFlash: 0,
+        levelUpPulse: 0,
+        bounceCooldown: 0,
+        sliceCombo: 0,
+        timeSinceLastSlice: 0,
+        trail: [],
+      };
+      return [goldBlade, purpleBlade, greenBlade];
+    }
 
     if (count === 2) {
       // Dual-Blade Race Mode: CYAN (#00f5ff) on left vs. RED (#ff2a55) on right
@@ -918,8 +995,6 @@ export class PhysicsEngine {
   }
 
   private resolveBladeClash(b1: NeonBlade, b2: NeonBlade): void {
-    if (this.bladeClashCooldown > 0) return;
-
     const tip1Off = b1.length * 0.54;
     const hilt1Off = b1.length * 0.42;
     const c1 = Math.cos(b1.angle);
@@ -960,6 +1035,8 @@ export class PhysicsEngine {
     const relVx = b2.vx - b1.vx;
     const relVy = b2.vy - b1.vy;
     const relVn = relVx * nx + relVy * ny;
+    if (relVn > 140) return;
+
     const impactSpeed = Math.abs(relVn);
     const impulse = Math.max(380, impactSpeed * 1.05);
 
@@ -974,6 +1051,8 @@ export class PhysicsEngine {
     b2.angularVelocity = (b2.angularVelocity >= 0 ? -1 : 1) * (4.2 + this.rng() * 4.4);
     b1.hitFlash = 1;
     b2.hitFlash = 1;
+
+    if (this.bladeClashCooldown > 0) return;
 
     const cx = (hit.p1x + hit.p2x) * 0.5;
     const cy = (hit.p1y + hit.p2y) * 0.5;
@@ -1010,7 +1089,7 @@ export class PhysicsEngine {
       lineWidth: 4.5,
     });
 
-    this.bladeClashCooldown = 0.18;
+    this.bladeClashCooldown = 0.16;
     this.screenShake = Math.max(this.screenShake, 4.8);
 
     const pan = Math.max(-0.85, Math.min(0.85, (cx - CENTER_X) / (CANVAS_WIDTH * 0.45)));
@@ -1118,9 +1197,13 @@ export class PhysicsEngine {
       }
     }
 
-    // 3. Mid-air Blade-vs-Blade elastic sword clash (Dual-Blade Race Mode)
+    // 3. Pairwise mid-air Blade-vs-Blade elastic sword clashes (handles 2-blade & 3-blade pairs)
     if (isDualRace) {
-      this.resolveBladeClash(this.blades[0], this.blades[1]);
+      for (let i = 0; i < this.blades.length; i++) {
+        for (let j = i + 1; j < this.blades.length; j++) {
+          this.resolveBladeClash(this.blades[i], this.blades[j]);
+        }
+      }
     }
 
     // 4. Slice vs. Trampoline Bounce against active strings for each blade
@@ -1271,8 +1354,13 @@ export class PhysicsEngine {
       this.activeStringIndex++;
     }
 
-    // Natural slicing drag: crisp 3-5 string bursts in Dual-Blade Race so 80 strings finish in ~28-36s
-    blade.vy = isDualRace ? blade.vy * 0.84 - 30 : blade.vy * 0.80 - 44;
+    const isTripleRoyale = this.blades.length >= 3;
+    // Natural slicing drag: keeps 60-string Dual Race & 90-string 3-Blade Royale right in the 30-38s sweet spot
+    blade.vy = isTripleRoyale
+      ? blade.vy * 0.79 - 38
+      : isDualRace
+        ? blade.vy * 0.84 - 30
+        : blade.vy * 0.80 - 44;
     blade.vx *= 0.94;
     const tiltTorque = Math.sin(blade.angle - Math.PI * 0.5) * 3.1;
     blade.angularVelocity += tiltTorque + (this.rng() - 0.5) * 2.1;

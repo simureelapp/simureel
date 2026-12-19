@@ -771,6 +771,65 @@ export class CanvasRenderer {
     ctx.save();
     ctx.shadowBlur = 0;
 
+    // 3-Blade Battle Royale Mode: crisp zero-shadowBlur 3-way scoreboard + subtle remaining pill
+    if (blades.length >= 3) {
+      const gold = blades[0];
+      const purple = blades[1];
+      const green = blades[2];
+      const items = [
+        { label: `GOLD  ${gold.cuts}`, border: '#ffd500', text: '#fef08a', bg: 'rgba(26, 22, 6, 0.88)' },
+        { label: `PURPLE  ${purple.cuts}`, border: '#c04dff', text: '#e9d5ff', bg: 'rgba(22, 10, 32, 0.88)' },
+        { label: `GREEN  ${green.cuts}`, border: '#00ff88', text: '#86efac', bg: 'rgba(6, 24, 16, 0.88)' },
+      ];
+
+      const rowY = 326;
+      const rowH = 50;
+      const gap = 12;
+      ctx.font = '800 24px "Space Grotesk", "Inter", sans-serif';
+      const widths = items.map((it) => Math.max(188, ctx.measureText(it.label).width + 40));
+      const totalW = widths[0] + widths[1] + widths[2] + gap * 2;
+      let cursorX = CENTER_X - totalW / 2;
+
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+
+      for (let i = 0; i < 3; i++) {
+        const it = items[i];
+        const w = widths[i];
+        ctx.fillStyle = it.bg;
+        ctx.strokeStyle = it.border;
+        ctx.lineWidth = 2.6;
+        ctx.beginPath();
+        ctx.roundRect(cursorX, rowY, w, rowH, 999);
+        ctx.fill();
+        ctx.stroke();
+
+        ctx.fillStyle = it.text;
+        ctx.fillText(it.label, cursorX + w / 2, rowY + rowH / 2 + 1);
+        cursorX += w + gap;
+      }
+
+      // Subtle compact remaining string pill centered right below
+      const remText = `${remaining} LEFT`;
+      ctx.font = '700 21px "JetBrains Mono", ui-monospace, monospace';
+      const remW = Math.max(146, ctx.measureText(remText).width + 36);
+      const remH = 38;
+      const remY = rowY + rowH + 10;
+      ctx.fillStyle = 'rgba(12, 12, 20, 0.84)';
+      ctx.strokeStyle = 'rgba(255, 255, 255, 0.18)';
+      ctx.lineWidth = 1.8;
+      ctx.beginPath();
+      ctx.roundRect(CENTER_X - remW / 2, remY, remW, remH, 999);
+      ctx.fill();
+      ctx.stroke();
+
+      ctx.fillStyle = 'rgba(244, 244, 245, 0.9)';
+      ctx.fillText(remText, CENTER_X, remY + remH / 2 + 1);
+
+      ctx.restore();
+      return;
+    }
+
     // Dual-Blade Race Mode: crisp minimal VS Scoreboard (CYAN [score] | [remaining] LEFT | RED [score])
     if (blades.length >= 2) {
       const cyan = blades[0];
@@ -1537,36 +1596,72 @@ export class CanvasRenderer {
     ctx.fillStyle = '#ffffff';
     ctx.fillText(headline, 0, 0);
 
-    // Final slice score pill directly beneath "CYAN WINS!" / "RED WINS!"
+    // Final slice score pill directly beneath winner headline (supports 2-Blade Race & 3-Blade Battle Royale)
     if (isDualBlade) {
-      const cyanScore = engine.blades[0].cuts;
-      const redScore = engine.blades[1].cuts;
       const scoreY = 82;
-      const pillW = 370;
       const pillH = 58;
 
-      ctx.globalAlpha = t;
-      ctx.fillStyle = 'rgba(10, 12, 22, 0.88)';
-      ctx.strokeStyle = glowColor;
-      ctx.lineWidth = 2.8;
-      ctx.beginPath();
-      ctx.roundRect(-pillW / 2, scoreY - pillH / 2, pillW, pillH, 999);
-      ctx.fill();
-      ctx.stroke();
+      if (engine.blades.length >= 3) {
+        const g = engine.blades[0].cuts;
+        const p = engine.blades[1].cuts;
+        const gr = engine.blades[2].cuts;
+        const pillW = 640;
 
-      ctx.font = '800 30px "JetBrains Mono", "Space Grotesk", monospace';
-      ctx.textBaseline = 'middle';
-      ctx.textAlign = 'right';
-      ctx.fillStyle = '#67e8f9';
-      ctx.fillText(`CYAN ${cyanScore}`, -20, scoreY + 1);
+        ctx.globalAlpha = t;
+        ctx.fillStyle = 'rgba(10, 12, 22, 0.90)';
+        ctx.strokeStyle = glowColor;
+        ctx.lineWidth = 2.8;
+        ctx.beginPath();
+        ctx.roundRect(-pillW / 2, scoreY - pillH / 2, pillW, pillH, 999);
+        ctx.fill();
+        ctx.stroke();
 
-      ctx.textAlign = 'center';
-      ctx.fillStyle = 'rgba(228, 228, 231, 0.65)';
-      ctx.fillText('–', 0, scoreY + 1);
+        ctx.font = '800 26px "JetBrains Mono", "Space Grotesk", monospace';
+        ctx.textBaseline = 'middle';
+        ctx.textAlign = 'center';
 
-      ctx.textAlign = 'left';
-      ctx.fillStyle = '#fda4af';
-      ctx.fillText(`${redScore} RED`, 20, scoreY + 1);
+        ctx.fillStyle = '#fef08a';
+        ctx.fillText(`GOLD ${g}`, -202, scoreY + 1);
+
+        ctx.fillStyle = 'rgba(228, 228, 231, 0.45)';
+        ctx.fillText('•', -102, scoreY + 1);
+
+        ctx.fillStyle = '#e9d5ff';
+        ctx.fillText(`PURPLE ${p}`, 0, scoreY + 1);
+
+        ctx.fillStyle = 'rgba(228, 228, 231, 0.45)';
+        ctx.fillText('•', 108, scoreY + 1);
+
+        ctx.fillStyle = '#86efac';
+        ctx.fillText(`GREEN ${gr}`, 206, scoreY + 1);
+      } else {
+        const cyanScore = engine.blades[0].cuts;
+        const redScore = engine.blades[1].cuts;
+        const pillW = 370;
+
+        ctx.globalAlpha = t;
+        ctx.fillStyle = 'rgba(10, 12, 22, 0.88)';
+        ctx.strokeStyle = glowColor;
+        ctx.lineWidth = 2.8;
+        ctx.beginPath();
+        ctx.roundRect(-pillW / 2, scoreY - pillH / 2, pillW, pillH, 999);
+        ctx.fill();
+        ctx.stroke();
+
+        ctx.font = '800 30px "JetBrains Mono", "Space Grotesk", monospace';
+        ctx.textBaseline = 'middle';
+        ctx.textAlign = 'right';
+        ctx.fillStyle = '#67e8f9';
+        ctx.fillText(`CYAN ${cyanScore}`, -20, scoreY + 1);
+
+        ctx.textAlign = 'center';
+        ctx.fillStyle = 'rgba(228, 228, 231, 0.65)';
+        ctx.fillText('–', 0, scoreY + 1);
+
+        ctx.textAlign = 'left';
+        ctx.fillStyle = '#fda4af';
+        ctx.fillText(`${redScore} RED`, 20, scoreY + 1);
+      }
     }
 
     ctx.restore();

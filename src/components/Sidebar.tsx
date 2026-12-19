@@ -226,9 +226,10 @@ export function Sidebar({
         <div className={`grid grid-cols-2 gap-1.5 ${disabled ? 'opacity-50 pointer-events-none' : ''}`}>
           {PRESETS.map((preset) => {
             const isActive = activePreset === preset.id;
+            const isRoyale = preset.id === 'blade-royale-90';
             const isFeaturedRace = preset.id === 'blade-race-80';
             const isBladeSolo = preset.id === 'blade-strings';
-            const isFullWidth = isFeaturedRace || isBladeSolo;
+            const isFullWidth = isRoyale || isFeaturedRace || isBladeSolo;
             return (
               <button
                 key={preset.id}
@@ -248,14 +249,16 @@ export function Sidebar({
                 />
                 <div className="flex items-center justify-between gap-1.5">
                   <div className="text-[11px] font-semibold tracking-tight text-zinc-100 leading-tight whitespace-nowrap truncate">
-                    {isFeaturedRace
-                      ? '⚔️ Cyan vs. Red Race (60 Strings)'
-                      : isBladeSolo
-                        ? '⚔️ Blade vs. Strings (48 Strings)'
-                        : preset.name}
+                    {isRoyale
+                      ? '👑 3-Blade Battle Royale (90 Strings)'
+                      : isFeaturedRace
+                        ? '⚔️ Cyan vs. Red Race (60 Strings)'
+                        : isBladeSolo
+                          ? '⚔️ Blade vs. Strings (48 Strings)'
+                          : preset.name}
                   </div>
                   <div className="flex items-center gap-1 shrink-0">
-                    {isFeaturedRace ? (
+                    {isRoyale ? (
                       <span className="text-[8.5px] font-bold uppercase px-1 py-px rounded bg-emerald-500/20 text-emerald-300 border border-emerald-400/35">
                         NEW
                       </span>
@@ -294,9 +297,11 @@ export function Sidebar({
                   <span className="text-zinc-300 font-medium">Simulation Mode</span>
                   <span className="font-mono text-[10.5px] text-cyan-300/90">
                     {config.simulationMode === 'blade-strings'
-                      ? config.bladeCount === 2
-                        ? 'Dual Race'
-                        : 'ASMR Sword'
+                      ? config.bladeCount === 3
+                        ? 'Battle Royale'
+                        : config.bladeCount === 2
+                          ? 'Dual Race'
+                          : 'ASMR Sword'
                       : config.simulationMode === 'hyper-rings'
                         ? 'Shredder'
                         : 'Classic'}
@@ -331,12 +336,16 @@ export function Sidebar({
 
               {config.simulationMode === 'blade-strings' ? (
                 <>
-                  {/* Blade Count Selector: 1 Blade (Free) vs 2 Blades — Race Mode (PRO) */}
+                  {/* Blade Count Selector: 1 Blade (Free) vs 2 Blades Race (PRO) vs 3 Blades Royale (PRO) */}
                   <div className="space-y-1.5">
                     <div className="flex items-center justify-between text-xs">
                       <span className="text-zinc-300 font-medium">Blade Count</span>
                       <span className="font-mono text-[10.5px] text-zinc-400">
-                        {config.bladeCount === 2 ? 'Cyan vs. Red' : '1 Blade (Solo)'}
+                        {config.bladeCount === 3
+                          ? 'Gold vs. Purple vs. Green'
+                          : config.bladeCount === 2
+                            ? 'Cyan vs. Red'
+                            : '1 Blade (Solo)'}
                       </span>
                     </div>
                     <div className="grid grid-cols-2 gap-1 p-1 rounded-lg bg-zinc-900 border border-zinc-800">
@@ -367,22 +376,43 @@ export function Sidebar({
                           </span>
                         ) : null}
                       </button>
+                      <button
+                        type="button"
+                        onClick={() => onUpdateConfig('bladeCount', 3)}
+                        className={`col-span-2 inline-flex items-center justify-center gap-1.5 py-1.5 px-2 rounded-md text-[10.5px] font-semibold transition-all cursor-pointer whitespace-nowrap ${
+                          config.bladeCount === 3
+                            ? 'bg-gradient-to-r from-amber-500 via-purple-600 to-emerald-500 text-white shadow-sm'
+                            : 'text-zinc-300 hover:text-white hover:bg-zinc-800/80'
+                        }`}
+                      >
+                        <span>3 Blades — Battle Royale 👑</span>
+                        {!isPro ? (
+                          <span className="text-[8px] font-bold uppercase px-1 py-px rounded bg-amber-500/20 text-amber-200 border border-amber-400/40">
+                            PRO
+                          </span>
+                        ) : null}
+                      </button>
                     </div>
                   </div>
 
-                  {/* Tier Color Order (Neon Classic vs Inferno Race) */}
+                  {/* Tier Color Order (Neon Classic vs Inferno Race vs Cyber Frost) */}
                   <div className="space-y-1.5">
                     <div className="flex items-center justify-between text-xs">
                       <span className="text-zinc-300 font-medium">Tier Palette</span>
                       <span className="font-mono text-[10.5px] text-zinc-400">
-                        {config.bladePalette === 'inferno-race' ? 'Red → Gold → Cyan' : 'Green → Cyan → Pink'}
+                        {config.bladePalette === 'cyber-frost'
+                          ? 'Violet → Blue → Cyan'
+                          : config.bladePalette === 'inferno-race'
+                            ? 'Red → Gold → Cyan'
+                            : 'Green → Cyan → Pink'}
                       </span>
                     </div>
-                    <div className="grid grid-cols-2 gap-1 p-1 rounded-lg bg-zinc-900 border border-zinc-800">
+                    <div className="grid grid-cols-3 gap-1 p-1 rounded-lg bg-zinc-900 border border-zinc-800">
                       {(
                         [
-                          { id: 'neon-classic', label: 'Neon Classic' },
-                          { id: 'inferno-race', label: 'Inferno First' },
+                          { id: 'neon-classic', label: 'Neon' },
+                          { id: 'inferno-race', label: 'Inferno' },
+                          { id: 'cyber-frost', label: 'Cyber Frost' },
                         ] as { id: BladePalette; label: string }[]
                       ).map((pal) => {
                         const active = config.bladePalette === pal.id;
@@ -391,7 +421,7 @@ export function Sidebar({
                             key={pal.id}
                             type="button"
                             onClick={() => onUpdateConfig('bladePalette', pal.id)}
-                            className={`py-1.5 px-2 rounded-md text-[10.5px] font-semibold transition-all cursor-pointer whitespace-nowrap ${
+                            className={`py-1.5 px-1 rounded-md text-[10px] font-semibold transition-all cursor-pointer whitespace-nowrap ${
                               active
                                 ? 'bg-zinc-700 text-white shadow-sm'
                                 : 'text-zinc-400 hover:text-zinc-200 hover:bg-zinc-800/80'

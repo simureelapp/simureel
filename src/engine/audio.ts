@@ -1073,8 +1073,8 @@ export class AudioEngine {
     }
 
     const now = this.ctx.currentTime;
-    // 180ms cooldown so rapid mid-air grazing never clips or spams
-    if (now - this.lastBladeClashTime < 0.18) {
+    // 160ms cooldown so triple mid-air clashes stay responsive with zero clipping
+    if (now - this.lastBladeClashTime < 0.16) {
       return;
     }
     this.lastBladeClashTime = now;

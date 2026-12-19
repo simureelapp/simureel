@@ -22,11 +22,12 @@ export type PresetId =
   | 'hyper-rings-300'
   | 'hyper-rings-500'
   | 'blade-strings'
-  | 'blade-race-80';
+  | 'blade-race-80'
+  | 'blade-royale-90';
 
 export type SimulationMode = 'classic' | 'hyper-rings' | 'blade-strings';
 
-export type BladePalette = 'neon-classic' | 'inferno-race';
+export type BladePalette = 'neon-classic' | 'inferno-race' | 'cyber-frost';
 
 export type BallSkinType = 'solid' | 'emoji' | 'image';
 
@@ -52,7 +53,7 @@ export interface SimulationConfig {
   // Simulation Physics
   simulationMode: SimulationMode;
   ringCount: number;
-  bladeCount: 1 | 2; // 1 = Solo (Free), 2 = Dual-Blade Cyan vs. Red Race (Pro)
+  bladeCount: 1 | 2 | 3; // 1 = Solo (Free), 2 = Dual-Blade Race (Pro), 3 = Battle Royale (Pro)
   bladeTiers: number; // 1 - 10 color tiers in Blade vs. Strings mode
   stringsPerTier: number; // 4 - 12 strings per tier (default 8 solo, 10 race)
   bladePalette: BladePalette;
@@ -110,11 +111,11 @@ export interface PresetDefinition {
 }
 
 export const HOOK_TEXT_PRESETS: string[] = [
+  'GOLD vs. PURPLE vs. GREEN — Who cuts #{strings}? ⚔️',
   'CYAN vs. RED — Who cuts string #{strings}? ⚔️',
   'Can the blade cut all {strings} strings? ⚔️',
   'Can it shred {rings} rings? 🔊',
   'Will it destroy {rings} rings?',
-  'Wait for the end...',
 ];
 
 export interface QuickEmojiOption {
@@ -390,6 +391,35 @@ export const PRESETS: PresetDefinition[] = [
       hookText: 'CYAN vs. RED — Who cuts string #{strings}? ⚔️',
     },
   },
+  {
+    id: 'blade-royale-90',
+    name: '3-Blade Battle Royale',
+    tagline: 'GOLD vs. PURPLE vs. GREEN clashing through 9 Cyber Frost tiers (90 strings)',
+    accent: 'from-yellow-400 via-purple-500 to-emerald-400',
+    proRequired: true,
+    config: {
+      simulationMode: 'blade-strings',
+      bladeCount: 3,
+      bladeTiers: 9,
+      stringsPerTier: 10,
+      bladePalette: 'cyber-frost',
+      gravity: 1480,
+      bounciness: 1.0,
+      outroDuration: 6.0,
+      colorTheme: 'rainbow',
+      ballGlow: 86,
+      trailLength: 9,
+      backgroundColor: '#05050a',
+      showGrid: true,
+      audioMode: 'synth',
+      scale: 'c-major-pentatonic',
+      showCenterCounter: true,
+      centerCounterMode: 'remaining-rings',
+      showWatermark: true,
+      showOutroCta: true,
+      hookText: 'GOLD vs. PURPLE vs. GREEN — Who cuts #{strings}? ⚔️',
+    },
+  },
 ];
 
 export const BACKGROUND_SWATCHES = [
@@ -444,6 +474,19 @@ const INFERNO_RACE_TIER_PALETTE: BladeTierColor[] = [
   { stroke: '#8b5cf6', glow: 'rgba(139, 92, 246, 0.88)', hue: 258, name: 'Neon Violet' },
 ];
 
+const CYBER_FROST_TIER_PALETTE: BladeTierColor[] = [
+  { stroke: '#a855f7', glow: 'rgba(168, 85, 247, 0.88)', hue: 271, name: 'Electric Violet' },
+  { stroke: '#3b82f6', glow: 'rgba(59, 130, 246, 0.88)', hue: 217, name: 'Cyber Blue' },
+  { stroke: '#00f5ff', glow: 'rgba(0, 245, 255, 0.88)', hue: 182, name: 'Ice Cyan' },
+  { stroke: '#00ff88', glow: 'rgba(0, 255, 136, 0.88)', hue: 152, name: 'Neon Emerald' },
+  { stroke: '#ffd500', glow: 'rgba(255, 213, 0, 0.88)', hue: 50, name: 'Laser Gold' },
+  { stroke: '#ff7b00', glow: 'rgba(255, 123, 0, 0.88)', hue: 29, name: 'Solar Orange' },
+  { stroke: '#ff2e97', glow: 'rgba(255, 46, 151, 0.88)', hue: 330, name: 'Hot Magenta' },
+  { stroke: '#ff2a55', glow: 'rgba(255, 42, 85, 0.88)', hue: 348, name: 'Crimson Red' },
+  { stroke: '#f8fafc', glow: 'rgba(248, 250, 252, 0.90)', hue: 210, name: 'Pure White' },
+  { stroke: '#38bdf8', glow: 'rgba(56, 189, 248, 0.88)', hue: 199, name: 'Sky Neon' },
+];
+
 export function getBladeTierColor(
   theme: ColorTheme,
   tierIndex: number,
@@ -452,7 +495,11 @@ export function getBladeTierColor(
 ): BladeTierColor {
   if (theme === 'rainbow') {
     const palette =
-      bladePalette === 'inferno-race' ? INFERNO_RACE_TIER_PALETTE : RAINBOW_TIER_PALETTE;
+      bladePalette === 'cyber-frost'
+        ? CYBER_FROST_TIER_PALETTE
+        : bladePalette === 'inferno-race'
+          ? INFERNO_RACE_TIER_PALETTE
+          : RAINBOW_TIER_PALETTE;
     return palette[tierIndex % palette.length];
   }
   const rc = getRingColor(theme, tierIndex, Math.max(2, totalTiers), false);

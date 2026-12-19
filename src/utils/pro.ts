@@ -8,6 +8,7 @@ export type ProFeatureReason =
   | 'hyper-rings-cap'
   | 'blade-tiers-cap'
   | 'blade-race'
+  | 'blade-royale'
   | 'hd-export'
   | 'general';
 

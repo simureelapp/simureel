@@ -40,7 +40,11 @@ const REASON_HEADLINES: Record<ProFeatureReason, { title: string; subtitle: stri
   },
   'blade-race': {
     title: 'Unlock Dual-Blade Race Mode (Cyan vs. Red)',
-    subtitle: 'Pit 2 clashing neon blades head-to-head across 80+ elastic strings with live VS scoreboard & 1080p60 HD export.',
+    subtitle: 'Pit 2 clashing neon blades head-to-head across 60+ elastic strings with live VS scoreboard & 1080p60 HD export.',
+  },
+  'blade-royale': {
+    title: 'Unlock 3-Blade Battle Royale Mode',
+    subtitle: 'Unleash GOLD vs. PURPLE vs. GREEN clashing through 90 elastic strings with a live 3-way scoreboard & 1080p60 HD export.',
   },
   'hd-export': {
     title: 'Unlock Crisp 1080p60 HD Export',
